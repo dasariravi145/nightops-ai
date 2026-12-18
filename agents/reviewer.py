@@ -3,6 +3,8 @@
 import re
 from pathlib import Path
 
+from agents.safety import safe_target
+
 SECRET_PATTERNS = [
     re.compile(r"(?i)(api[_-]?key|password|secret|token)\s*[:=]\s*['\"][^'\"]+['\"]"),
     re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
@@ -24,14 +26,26 @@ class Reviewer:
         findings = []
 
         for relative_path in changed_files:
-            target = (root / relative_path).resolve()
+            try:
+                target = safe_target(workspace, relative_path)
+            except PermissionError:
+                findings.append(
+                    {
+                        "file": relative_path,
+                        "severity": "critical",
+                        "issue": "Unsafe or protected file path.",
+                    }
+                )
+                continue
 
             if not target.is_relative_to(root):
-                findings.append({
-                    "file": relative_path,
-                    "severity": "critical",
-                    "issue": "File is outside the workspace.",
-                })
+                findings.append(
+                    {
+                        "file": relative_path,
+                        "severity": "critical",
+                        "issue": "File is outside the workspace.",
+                    }
+                )
                 continue
 
             if (
@@ -39,38 +53,46 @@ class Reviewer:
                 or target.name.startswith(".env.")
                 or target.suffix.lower() in PROTECTED_SUFFIXES
             ):
-                findings.append({
-                    "file": relative_path,
-                    "severity": "critical",
-                    "issue": "Protected file included in changes.",
-                })
+                findings.append(
+                    {
+                        "file": relative_path,
+                        "severity": "critical",
+                        "issue": "Protected file included in changes.",
+                    }
+                )
                 continue
 
             if not target.is_file():
-                findings.append({
-                    "file": relative_path,
-                    "severity": "high",
-                    "issue": "Changed file does not exist.",
-                })
+                findings.append(
+                    {
+                        "file": relative_path,
+                        "severity": "high",
+                        "issue": "Changed file does not exist.",
+                    }
+                )
                 continue
 
             try:
                 content = target.read_text(encoding="utf-8")
             except (UnicodeDecodeError, OSError):
-                findings.append({
-                    "file": relative_path,
-                    "severity": "high",
-                    "issue": "File could not be safely inspected.",
-                })
+                findings.append(
+                    {
+                        "file": relative_path,
+                        "severity": "high",
+                        "issue": "File could not be safely inspected.",
+                    }
+                )
                 continue
 
             for pattern in SECRET_PATTERNS:
                 if pattern.search(content):
-                    findings.append({
-                        "file": relative_path,
-                        "severity": "critical",
-                        "issue": "Possible hardcoded secret detected.",
-                    })
+                    findings.append(
+                        {
+                            "file": relative_path,
+                            "severity": "critical",
+                            "issue": "Possible hardcoded secret detected.",
+                        }
+                    )
                     break
 
         return {

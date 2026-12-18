@@ -15,9 +15,17 @@ class Tester:
 
         checks = {
             "pytest": [
-                sys.executable, "-m", "pytest", "-q",
-                "--cov=agents", "--cov=integrations",
-                "--cov=main", "--cov=run_workflow", "--cov-report=xml",
+                sys.executable,
+                "-m",
+                "pytest",
+                "-q",
+                "--cov=agents",
+                "--cov=integrations",
+                "--cov=main",
+                "--cov=run_workflow",
+                "--cov=run_queue",
+                "--cov=run_scheduler",
+                "--cov-report=xml",
             ],
             "ruff": [sys.executable, "-m", "ruff", "check", "."],
         }
@@ -26,8 +34,7 @@ class Tester:
         for name, command in checks.items():
             try:
                 result = subprocess.run(
-                    command, check=False, cwd=root, capture_output=True,
-                    text=True, timeout=120
+                    command, check=False, cwd=root, capture_output=True, text=True, timeout=120
                 )
                 results[name] = {
                     "passed": result.returncode == 0,
@@ -44,7 +51,5 @@ class Tester:
         return {
             "agent": "tester",
             "results": results,
-            "status": "passed" if all(
-                r["passed"] for r in results.values()
-            ) else "failed",
+            "status": "passed" if all(r["passed"] for r in results.values()) else "failed",
         }

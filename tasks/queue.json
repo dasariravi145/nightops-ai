@@ -1,0 +1,26 @@
+[
+  {
+    "id": "DOC-001",
+    "description": "Prepare repository health recommendations",
+    "path": "sandbox/repository-health.md",
+    "approved": false
+  },
+  {
+    "id": "DOC-002",
+    "description": "Prepare a security review checklist",
+    "path": "sandbox/security-review.md",
+    "approved": false
+  },
+  {
+    "id": "DOC-003",
+    "description": "Prepare a test coverage improvement plan",
+    "path": "sandbox/testing-plan.md",
+    "approved": false
+  },
+  {
+    "id": "DOC-004",
+    "description": "Prepare an incident recovery runbook",
+    "path": "sandbox/recovery-runbook.md",
+    "approved": false
+  }
+]

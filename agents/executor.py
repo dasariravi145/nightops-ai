@@ -1,0 +1,52 @@
+"""Execute approved documentation tasks."""
+
+from agents.implementation import implement
+from agents.orchestrator import Task
+from agents.workflow import ROOT, Workflow
+from integrations.omega import run_omega
+from integrations.recovery import run_with_retry
+from integrations.tirion import run_tirion
+
+
+def execute_task(item):
+    task = Task(
+        task_id=item["id"],
+        description=item["description"],
+        requires_human_approval=True,
+    )
+
+    if item.get("approved") is not True:
+        return {"status": "awaiting_approval"}
+
+    workflow = Workflow()
+    workflow.stage(task, "investigating")
+
+    analysis = run_with_retry(
+        run_omega,
+        f"Analyze this documentation task: {task.description}. Do not use tools or modify files.",
+    )
+    workflow.log(task, "investigator", "omega_completed")
+
+    workflow.checkpoint()
+
+    content = run_with_retry(
+        run_tirion,
+        f"Task: {task.description}\n"
+        f"Analysis: {analysis['answer']}\n"
+        "Write the final Markdown document. "
+        "Do not use tools or modify files.",
+    )
+
+    if not content.strip():
+        raise RuntimeError("Empty document generated.")
+
+    workflow.log(task, "developer", "tirion_completed")
+    workflow.checkpoint()
+
+    return implement(
+        task,
+        str(ROOT),
+        item["path"],
+        content,
+        approved=True,
+    )
