@@ -1,26 +1,26 @@
 [
   {
     "id": "DOC-001",
-    "description": "Prepare repository health recommendations",
+    "description": "Analyze measured repository health and identify actionable defects",
     "path": "sandbox/repository-health.md",
-    "approved": false
+    "approved": true
   },
   {
     "id": "DOC-002",
-    "description": "Prepare a security review checklist",
+    "description": "Analyze repository security controls and identify remaining risks",
     "path": "sandbox/security-review.md",
-    "approved": false
+    "approved": true
   },
   {
     "id": "DOC-003",
-    "description": "Prepare a test coverage improvement plan",
+    "description": "Analyze measured test coverage and prioritize missing regression tests",
     "path": "sandbox/testing-plan.md",
-    "approved": false
+    "approved": true
   },
   {
     "id": "DOC-004",
-    "description": "Prepare an incident recovery runbook",
+    "description": "Analyze cancellation and rollback controls and prepare a recovery runbook",
     "path": "sandbox/recovery-runbook.md",
-    "approved": false
+    "approved": true
   }
 ]

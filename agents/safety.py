@@ -55,3 +55,25 @@ def safe_target(workspace: str, relative_path: str) -> Path:
         raise PermissionError("Protected file type.")
 
     return target
+
+
+def maintenance_target(workspace, relative_path):
+    root = Path(workspace).resolve()
+    target = safe_target(workspace, relative_path)
+
+    allowed = {
+        root / "agents",
+        root / "integrations",
+        root / "tests",
+    }
+
+    if target.parent not in allowed:
+        raise PermissionError("Outside maintenance scope.")
+
+    if target.suffix != ".py" or not target.is_file():
+        raise PermissionError("Only existing Python files are allowed.")
+
+    if target.stat().st_nlink != 1:
+        raise PermissionError("Hard-linked files are not allowed.")
+
+    return target

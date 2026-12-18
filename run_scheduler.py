@@ -5,6 +5,7 @@ import time
 from agents.audit import record_event
 from agents.journal import JOURNAL
 from agents.locking import scheduler_lock
+from agents.maintenance import maintenance_cycle
 from agents.monitor import monitor_cycle
 from agents.workflow import STOP_FILE
 from integrations import control
@@ -34,6 +35,7 @@ def run_session():
 
             if time.monotonic() >= next_monitor:
                 control.checkpoint()
+                maintenance_cycle()
                 monitor_cycle()
                 next_monitor = time.monotonic() + MONITOR_INTERVAL
 

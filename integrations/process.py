@@ -11,11 +11,13 @@ from integrations.control import checkpoint
 def run_process(command, *, timeout=120, check=True, capture_output=True, text=True, **kwargs):
     if not capture_output:
         raise ValueError("Output capture is required.")
+    input_data = kwargs.pop("input", None)
     checkpoint()
     deadline = time.monotonic() + timeout
 
     with subprocess.Popen(
         command,
+        stdin=subprocess.PIPE if input_data is not None else None,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=text,
@@ -32,12 +34,16 @@ def run_process(command, *, timeout=120, check=True, capture_output=True, text=T
                     raise subprocess.TimeoutExpired(command, timeout)
 
                 try:
-                    stdout, stderr = process.communicate(timeout=min(1, remaining))
+                    stdout, stderr = process.communicate(
+                        input=input_data, timeout=min(1, remaining)
+                    )
                     finished = True
                     break
                 except subprocess.TimeoutExpired:
+                    input_data = None
                     continue
 
+            checkpoint()
             result = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
             if check:

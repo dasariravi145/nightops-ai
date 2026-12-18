@@ -4,16 +4,23 @@ import base64
 import json
 import os
 
-from agents.safety import safe_target
+from agents.safety import maintenance_target, safe_target
 from agents.workflow import ROOT
 
 JOURNAL = ROOT / "logs" / "rollback.json"
 
 
-def prepare(path):
+def journal_target(path):
     target = safe_target(str(ROOT), path)
-    if target.parent != ROOT / "sandbox" or target.suffix != ".md":
-        raise PermissionError("Invalid rollback target.")
+
+    if target.parent == ROOT / "sandbox" and target.suffix == ".md":
+        return target
+
+    return maintenance_target(str(ROOT), path)
+
+
+def prepare(path):
+    target = journal_target(path)
 
     original = target.read_bytes() if target.exists() else None
     data = {
@@ -42,10 +49,7 @@ def recover():
         return False
 
     data = json.loads(JOURNAL.read_text(encoding="utf-8"))
-    target = safe_target(str(ROOT), data["path"])
-
-    if target.parent != ROOT / "sandbox" or target.suffix != ".md":
-        raise PermissionError("Invalid recovery target.")
+    target = journal_target(data["path"])
 
     if data["original"] is None:
         target.unlink(missing_ok=True)
