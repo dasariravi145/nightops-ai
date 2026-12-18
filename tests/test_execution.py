@@ -26,6 +26,7 @@ def test_unapproved_executor(item):
 @pytest.mark.parametrize("content", ["Document", ""])
 def test_executor(item, monkeypatch, content):
     monkeypatch.setattr(executor, "Workflow", Mock())
+    monkeypatch.setattr(executor, "collect_evidence", Mock(return_value="{}"))
     monkeypatch.setattr(executor, "run_omega", Mock(return_value={"answer": "Analysis"}))
     monkeypatch.setattr(executor, "run_tirion", Mock(return_value=content))
     writer = Mock(return_value={"status": "completed"})
@@ -43,7 +44,7 @@ def test_executor(item, monkeypatch, content):
 @pytest.mark.parametrize("exit_code", [0, 1])
 def test_quality_checks(tmp_path, monkeypatch, exit_code):
     result = subprocess.CompletedProcess([], exit_code, stdout="Output", stderr="")
-    monkeypatch.setattr(tester.subprocess, "run", Mock(return_value=result))
+    monkeypatch.setattr(tester, "run_process", Mock(return_value=result))
     report = tester.Tester().run_checks(str(tmp_path))
     expected = "passed" if exit_code == 0 else "failed"
     assert report["status"] == expected
@@ -51,7 +52,7 @@ def test_quality_checks(tmp_path, monkeypatch, exit_code):
 
 def test_check_timeout(tmp_path, monkeypatch):
     monkeypatch.setattr(
-        tester.subprocess, "run", Mock(side_effect=subprocess.TimeoutExpired("test", 120))
+        tester, "run_process", Mock(side_effect=subprocess.TimeoutExpired("test", 120))
     )
     report = tester.Tester().run_checks(str(tmp_path))
     assert report["status"] == "failed"

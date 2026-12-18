@@ -8,7 +8,7 @@ from integrations.omega import run_omega
 def test_omega_restrictions(monkeypatch):
     monkeypatch.setenv("SONAR_TOKEN", "dummy-token")
 
-    with patch("integrations.omega.subprocess.run") as run:
+    with patch("integrations.omega.run_process") as run:
         run.return_value = Mock(stdout="NIGHTOPS_OK")
         assert run_omega("Test") == {
             "status": "ok",
@@ -28,7 +28,7 @@ def test_omega_restrictions(monkeypatch):
 
 
 def test_omega_empty_response():
-    with patch("integrations.omega.subprocess.run") as run:
+    with patch("integrations.omega.run_process") as run:
         run.return_value = Mock(stdout="")
         with pytest.raises(RuntimeError, match="empty response"):
             run_omega("Test")

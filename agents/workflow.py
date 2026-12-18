@@ -9,6 +9,7 @@ from agents.audit import record_event
 from agents.investigator import Investigator
 from agents.orchestrator import Orchestrator, Task
 from agents.tester import Tester
+from integrations.control import checkpoint
 from integrations.omega import run_omega
 from integrations.recovery import run_with_retry
 from integrations.sonar import SonarAdapter
@@ -31,6 +32,7 @@ class Workflow:
     def checkpoint(self):
         if STOP_FILE.exists():
             raise WorkflowStopped("Operator stop requested.")
+        checkpoint()
 
     def stage(self, task, status):
         self.checkpoint()

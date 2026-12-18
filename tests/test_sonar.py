@@ -11,7 +11,7 @@ from integrations.sonar import SonarAdapter
     (0, "Unknown result", "blocked"),
 ])
 def test_quality_gate(code, output, expected):
-    with patch("integrations.sonar.subprocess.run") as run:
+    with patch("integrations.sonar.run_process") as run:
         run.return_value = Mock(returncode=code, stdout=output)
         result = SonarAdapter().analyze("dummy-token")
         assert result["status"] == expected
@@ -42,7 +42,7 @@ def test_private_token_loading(tmp_path):
     (folder / "sonar.token").write_text("dummy-token")
 
     with patch("integrations.sonar.Path.home", return_value=tmp_path), \
-         patch("integrations.sonar.subprocess.run") as run:
+         patch("integrations.sonar.run_process") as run:
         run.return_value = Mock(
             returncode=0, stdout="QUALITY GATE STATUS: PASSED"
         )

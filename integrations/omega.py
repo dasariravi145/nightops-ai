@@ -5,24 +5,31 @@ import subprocess
 from pathlib import Path
 from shutil import which
 
+from integrations.process import run_process
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
 def run_omega(prompt: str) -> dict:
     """Execute a bounded, tool-free Omega task."""
     command = [
-        "omega", "run",
-        "--spec", str(ROOT / "specs/omega.agent.json"),
-        "--backend", "google",
-        "--model", "gemini-3.5-flash-lite",
+        "omega",
+        "run",
+        "--spec",
+        str(ROOT / "specs/omega.agent.json"),
+        "--backend",
+        "google",
+        "--model",
+        "gemini-3.5-flash-lite",
         "--no-mcp",
         "--no-learned-skills",
         "--no-route-policy",
         "--no-context-repair-policy",
-        "--input", prompt,
+        "--input",
+        prompt,
     ]
 
-    result = subprocess.run(
+    result = run_process(
         command,
         env={k: v for k, v in os.environ.items() if k != "SONAR_TOKEN"},
         cwd=ROOT,

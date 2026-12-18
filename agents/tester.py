@@ -4,6 +4,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from integrations.process import run_process
+
 
 class Tester:
     """Run predefined project quality checks."""
@@ -33,7 +35,7 @@ class Tester:
 
         for name, command in checks.items():
             try:
-                result = subprocess.run(
+                result = run_process(
                     command, check=False, cwd=root, capture_output=True, text=True, timeout=120
                 )
                 results[name] = {

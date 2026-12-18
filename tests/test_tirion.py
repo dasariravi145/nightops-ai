@@ -7,7 +7,7 @@ def test_tirion_restrictions(monkeypatch):
     monkeypatch.setenv("SONAR_TOKEN", "dummy-token")
 
     with patch("integrations.tirion.subprocess.check_output", return_value="workspace"), \
-         patch("integrations.tirion.subprocess.run") as run:
+         patch("integrations.tirion.run_process") as run:
         run.return_value = Mock(stdout="Test plan")
         assert run_tirion("Test") == "Test plan"
 

@@ -12,6 +12,7 @@ from agents.locking import scheduler_lock
 from agents.manifest import validate_queue
 from agents.state import load_state, save_state
 from agents.workflow import ROOT, STOP_FILE
+from integrations.control import ExecutionStopped, checkpoint
 
 
 def run_tasks():
@@ -35,11 +36,21 @@ def run_tasks():
         if state.get(task_id) in {"completed", "failed", "blocked"}:
             continue
 
+        try:
+            checkpoint()
+        except ExecutionStopped:
+            break
+
         state[task_id] = "running"
         save_state(state)
 
         try:
             result = execute_task(item)
+        except ExecutionStopped:
+            state[task_id] = "blocked"
+            save_state(state)
+            record_event(task_id, "task_cancelled", "orchestrator")
+            break
         except (
             RuntimeError,
             OSError,

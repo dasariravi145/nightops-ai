@@ -25,7 +25,7 @@ def test_scheduler_stop(tmp_path, monkeypatch):
 
 def test_transient_retry(monkeypatch):
     sleep = Mock()
-    monkeypatch.setattr(recovery.time, "sleep", sleep)
+    monkeypatch.setattr(recovery, "interruptible_wait", sleep)
 
     operation = Mock(
         side_effect=[
@@ -41,7 +41,7 @@ def test_transient_retry(monkeypatch):
 
 def test_permission_failure(monkeypatch):
     sleep = Mock()
-    monkeypatch.setattr(recovery.time, "sleep", sleep)
+    monkeypatch.setattr(recovery, "interruptible_wait", sleep)
 
     operation = Mock(
         side_effect=subprocess.CalledProcessError(1, "agent", stderr="Permission denied")

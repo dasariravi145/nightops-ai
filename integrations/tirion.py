@@ -4,9 +4,9 @@ import os
 import subprocess
 from pathlib import Path
 
-TIRION = Path(
-    "/mnt/c/Users/ADMIN/AppData/Local/Programs/tirion/tirion.exe"
-)
+from integrations.process import run_process
+
+TIRION = Path("/mnt/c/Users/ADMIN/AppData/Local/Programs/tirion/tirion.exe")
 
 
 class TirionAdapter:
@@ -26,24 +26,30 @@ class TirionAdapter:
 def run_tirion(prompt: str) -> str:
     """Run a bounded Tirion planning task."""
     root = Path(__file__).resolve().parent.parent
-    windows_root = subprocess.check_output(
-        ["wslpath", "-w", str(root)], text=True
-    ).strip()
+    windows_root = subprocess.check_output(["wslpath", "-w", str(root)], text=True).strip()
 
     command = [
         str(TIRION),
-        "--cd", windows_root,
-        "--mode", "plan",
-        "--access", "manual",
-        "--shell-sandbox", "required",
-        "--max-model-requests", "2",
+        "--cd",
+        windows_root,
+        "--mode",
+        "plan",
+        "--access",
+        "manual",
+        "--shell-sandbox",
+        "required",
+        "--max-model-requests",
+        "2",
         "--no-subagents",
-        "--deny-tool", "*",
-        "--prompt-permission-mode", "fail-on-ask",
-        "--prompt", prompt,
+        "--deny-tool",
+        "*",
+        "--prompt-permission-mode",
+        "fail-on-ask",
+        "--prompt",
+        prompt,
     ]
 
-    result = subprocess.run(
+    result = run_process(
         command,
         env={k: v for k, v in os.environ.items() if k != "SONAR_TOKEN"},
         capture_output=True,

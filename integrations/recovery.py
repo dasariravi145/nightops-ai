@@ -1,12 +1,14 @@
 """Bounded recovery for external agent calls."""
 
 import subprocess
-import time
+
+from integrations.control import checkpoint, interruptible_wait
 
 
 def run_with_retry(operation, *args):
     """Retry transient failures with bounded backoff."""
     for attempt in range(3):
+        checkpoint()
         try:
             return operation(*args)
         except subprocess.CalledProcessError as exc:
@@ -24,4 +26,4 @@ def run_with_retry(operation, *args):
             )
             if not transient or attempt == 2:
                 raise
-            time.sleep(30 * (2**attempt))
+            interruptible_wait(30 * (2**attempt))

@@ -1,10 +1,11 @@
 """Local SonarQube integration."""
 
 import os
-import subprocess
 from pathlib import Path
 
 import requests
+
+from integrations.process import run_process
 
 ROOT = Path(__file__).resolve().parent.parent
 HOST = "http://localhost:9000"
@@ -14,9 +15,7 @@ class SonarAdapter:
     """Controlled SonarQube interface."""
 
     def get_version(self) -> str:
-        response = requests.get(
-            f"{HOST}/api/system/status", timeout=10
-        )
+        response = requests.get(f"{HOST}/api/system/status", timeout=10)
         response.raise_for_status()
         data = response.json()
 
@@ -32,7 +31,7 @@ class SonarAdapter:
         if not token.strip():
             raise RuntimeError("SonarQube token required.")
 
-        result = subprocess.run(
+        result = run_process(
             ["pysonar"],
             cwd=ROOT,
             env={**os.environ, "SONAR_TOKEN": token},
@@ -42,10 +41,7 @@ class SonarAdapter:
             check=False,
         )
 
-        passed = (
-            result.returncode == 0
-            and "QUALITY GATE STATUS: PASSED" in result.stdout
-        )
+        passed = result.returncode == 0 and "QUALITY GATE STATUS: PASSED" in result.stdout
 
         return {
             "status": "passed" if passed else "blocked",

@@ -1,5 +1,6 @@
 """Execute approved documentation tasks."""
 
+from agents.evidence import collect_evidence
 from agents.implementation import implement
 from agents.orchestrator import Task
 from agents.workflow import ROOT, Workflow
@@ -20,10 +21,14 @@ def execute_task(item):
 
     workflow = Workflow()
     workflow.stage(task, "investigating")
+    evidence = collect_evidence(str(ROOT))
+    workflow.log(task, "investigator", "evidence_collected", evidence)
 
     analysis = run_with_retry(
         run_omega,
-        f"Analyze this documentation task: {task.description}. Do not use tools or modify files.",
+        f"Analyze this engineering task: {task.description}.\n"
+        f"Measured repository evidence: {evidence}\n"
+        "Do not invent findings. Do not use tools or modify files.",
     )
     workflow.log(task, "investigator", "omega_completed")
 
@@ -32,6 +37,7 @@ def execute_task(item):
     content = run_with_retry(
         run_tirion,
         f"Task: {task.description}\n"
+        f"Evidence: {evidence}\n"
         f"Analysis: {analysis['answer']}\n"
         "Write the final Markdown document. "
         "Do not use tools or modify files.",
