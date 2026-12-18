@@ -4,6 +4,7 @@ import os
 import subprocess
 from pathlib import Path
 
+from integrations.budget import reserve
 from integrations.process import run_process
 
 TIRION = Path("/mnt/c/Users/ADMIN/AppData/Local/Programs/tirion/tirion.exe")
@@ -27,6 +28,8 @@ def run_tirion(prompt: str) -> str:
     """Run a bounded Tirion planning task."""
     root = Path(__file__).resolve().parent.parent
     windows_root = subprocess.check_output(["wslpath", "-w", str(root)], text=True).strip()
+
+    reserve("tirion")
 
     command = [
         str(TIRION),

@@ -5,6 +5,7 @@ import subprocess
 from pathlib import Path
 from shutil import which
 
+from integrations.budget import reserve
 from integrations.process import run_process
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -12,6 +13,8 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def run_omega(prompt: str) -> dict:
     """Execute a bounded, tool-free Omega task."""
+    reserve("omega")
+
     command = [
         "omega",
         "run",
