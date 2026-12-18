@@ -16,4 +16,5 @@ def test_tirion_restrictions(monkeypatch):
         assert "required" in command
         assert "fail-on-ask" in command
         assert "--no-subagents" in command
+        assert command[command.index("--deny-tool") + 1] == "*"
         assert "SONAR_TOKEN" not in run.call_args.kwargs["env"]

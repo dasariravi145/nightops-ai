@@ -14,7 +14,11 @@ class Tester:
             raise ValueError("Workspace does not exist.")
 
         checks = {
-            "pytest": [sys.executable, "-m", "pytest", "-q"],
+            "pytest": [
+                sys.executable, "-m", "pytest", "-q",
+                "--cov=agents", "--cov=integrations",
+                "--cov=main", "--cov=run_workflow", "--cov-report=xml",
+            ],
             "ruff": [sys.executable, "-m", "ruff", "check", "."],
         }
         results = {}

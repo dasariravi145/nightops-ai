@@ -38,6 +38,7 @@ def run_tirion(prompt: str) -> str:
         "--shell-sandbox", "required",
         "--max-model-requests", "2",
         "--no-subagents",
+        "--deny-tool", "*",
         "--prompt-permission-mode", "fail-on-ask",
         "--prompt", prompt,
     ]

@@ -3,7 +3,11 @@
 from pathlib import Path
 
 EXCLUDED_DIRS = {".git", ".venv", "__pycache__", ".pytest_cache", ".ruff_cache"}
-EXCLUDED_FILES = {".env"}
+EXCLUDED_DIRS.update({
+    ".omega", ".scannerwork", ".sonar", "logs", ".config"
+})
+EXCLUDED_FILES = {".env", "coverage.xml", ".coverage"}
+EXCLUDED_SUFFIXES = {".key", ".pem", ".token", ".p12", ".pfx"}
 
 
 class Investigator:
@@ -21,6 +25,12 @@ class Investigator:
             if any(part in EXCLUDED_DIRS for part in path.parts):
                 continue
 
+            if path.is_symlink() or not path.resolve().is_relative_to(root):
+                continue
+            if path.name.startswith(".env"):
+                continue
+            if path.suffix.lower() in EXCLUDED_SUFFIXES:
+                continue
             if path.is_file() and path.name not in EXCLUDED_FILES:
                 files.append(str(path.relative_to(root)))
 
