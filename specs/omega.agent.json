@@ -1,0 +1,8 @@
+{
+  "id": "nightops-investigator",
+  "name": "NIGHTOPS Investigator",
+  "instructions": "Analyze only the supplied input. Do not use tools or modify files.",
+  "model": "gemini-3.5-flash-lite",
+  "promptCaching": false,
+  "tools": []
+}

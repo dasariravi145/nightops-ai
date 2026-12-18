@@ -1,6 +1,5 @@
 """Safe headless Omega integration."""
 
-import json
 import os
 import subprocess
 from pathlib import Path
@@ -10,26 +9,17 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def run_omega(prompt: str) -> dict:
-    """Execute a bounded, read-only Omega task."""
+    """Execute a bounded, tool-free Omega task."""
     command = [
-        "omega", "chat",
+        "omega", "run",
+        "--spec", str(ROOT / "specs/omega.agent.json"),
         "--backend", "google",
         "--model", "gemini-3.5-flash-lite",
-        "--workspace", str(ROOT),
-        "--json",
-        "--lean",
-        "--preaction-deny",
-        "--max-turns", "2",
-        "--max-retries", "0",
-        "--no-learning",
-        "--no-memory-blocks",
-        "--no-forge-tools",
+        "--no-mcp",
         "--no-learned-skills",
-        "--no-orchestration-scripts",
-        "--no-society-auto",
-        "--solo",
-        "--trust-directory", "reduced",
-        prompt,
+        "--no-route-policy",
+        "--no-context-repair-policy",
+        "--input", prompt,
     ]
 
     result = subprocess.run(
@@ -42,7 +32,10 @@ def run_omega(prompt: str) -> dict:
         check=True,
     )
 
-    return json.loads(result.stdout.strip().splitlines()[-1])
+    answer = result.stdout.strip()
+    if not answer:
+        raise RuntimeError("Omega returned an empty response.")
+    return {"status": "ok", "answer": answer}
 
 
 class OmegaAdapter:
