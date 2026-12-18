@@ -1,3 +1,4 @@
+
 # NIGHTOPS AI — Agent Responsibilities
 
 ## 1. Orchestrator
@@ -32,3 +33,17 @@
 - Destructive actions require human approval.
 - No automatic production deployment or pull request merging.
 - Never expose credentials, tokens, or private data.
+
+## Implemented Agent Capabilities
+
+- **Orchestrator:** Validates tasks, manages workflow transitions,
+  coordinates Developer and Reviewer, and records audit events.
+- **Investigator:** Performs read-only repository inspection.
+- **Developer:** Writes approved files inside the workspace and
+  blocks protected secret files.
+- **Tester:** Runs pytest and Ruff quality checks.
+- **Reviewer:** Inspects changed files for protected files and
+  possible hardcoded secrets. It does not approve or merge changes.
+
+All agents must preserve human approval for code modifications.
+

@@ -40,3 +40,23 @@ Early development. Agent orchestration, integrations, testing, and unattended ex
 ## License
 
 MIT
+
+## Current Implementation Status
+
+| Component | Status |
+|---|---|
+| Orchestrator | Implemented |
+| Investigator | Implemented |
+| Developer | Implemented |
+| Tester | Implemented |
+| Reviewer | Implemented |
+| Structured audit logging | Implemented |
+| Tirion integration | Pending |
+| Future AGI Omega integration | Pending |
+| SonarQube integration | Pending |
+| Six-hour unattended run | Pending |
+
+The current agents provide deterministic local functionality.
+AI-powered autonomous execution and external integrations are
+planned next. No production deployment or automatic PR merging
+is permitted.

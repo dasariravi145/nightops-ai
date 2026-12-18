@@ -74,3 +74,35 @@ class Orchestrator:
             )
 
         return task
+
+    def review_changes(self, task, workspace, changed_files):
+        """Run an independent review and record its result."""
+        from agents.audit import record_event
+        from agents.reviewer import Reviewer
+
+        self.transition_and_record(task, "reviewing")
+        result = Reviewer().review(workspace, changed_files)
+
+        record_event(
+            task_id=task.task_id,
+            event="code_reviewed",
+            agent="reviewer",
+            details=result["status"],
+        )
+        return result
+    def apply_change(self, task, workspace, relative_path, content, approved=False):
+        """Apply a code change through the approval-gated Developer."""
+        from agents.audit import record_event
+        from agents.developer import Developer
+
+        result = Developer().write_file(
+            workspace, relative_path, content, approved
+        )
+
+        record_event(
+            task_id=task.task_id,
+            event="code_changed",
+            agent="developer",
+            details=result["file"],
+        )
+        return result
