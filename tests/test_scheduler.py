@@ -52,3 +52,33 @@ def test_permission_failure(monkeypatch):
 
     assert operation.call_count == 1
     sleep.assert_not_called()
+
+
+def test_quota_failure_no_retry(monkeypatch):
+    sleep = Mock()
+    monkeypatch.setattr(recovery, "interruptible_wait", sleep)
+
+    operation = Mock(
+        side_effect=subprocess.CalledProcessError(1, "agent", output="RESOURCE_EXHAUSTED")
+    )
+
+    with pytest.raises(subprocess.CalledProcessError):
+        recovery.run_with_retry(operation)
+
+    assert operation.call_count == 1
+    sleep.assert_not_called()
+
+
+def test_stdout_transient_retry(monkeypatch):
+    sleep = Mock()
+    monkeypatch.setattr(recovery, "interruptible_wait", sleep)
+
+    operation = Mock(
+        side_effect=[
+            subprocess.CalledProcessError(1, "agent", output="503 service unavailable"),
+            "success",
+        ]
+    )
+
+    assert recovery.run_with_retry(operation) == "success"
+    sleep.assert_called_once_with(30)

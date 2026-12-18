@@ -12,6 +12,8 @@ def run_with_retry(operation, *args):
         try:
             return operation(*args)
         except subprocess.CalledProcessError as exc:
+            if failure_category(exc) == "rate_limited":
+                raise
             error = ((exc.stderr or "") + "\n" + (exc.stdout or "")).lower()
             transient = any(
                 marker in error

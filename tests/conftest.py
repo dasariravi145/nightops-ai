@@ -16,3 +16,10 @@ def isolate_ai_budget(tmp_path, monkeypatch):
 
     monkeypatch.setattr(budget, "BUDGET_FILE", tmp_path / "ai-budget.json")
     monkeypatch.setattr(budget, "COUNTS", {"omega": 0, "tirion": 0})
+
+
+@pytest.fixture(autouse=True)
+def isolate_regression_corpus(tmp_path, monkeypatch):
+    from agents import corpus
+
+    monkeypatch.setattr(corpus, "CORPUS", tmp_path / "regression-corpus.json")

@@ -3,6 +3,7 @@
 import json
 
 from agents.audit import record_event
+from agents.corpus import retain_cases
 from agents.regression import expected_policy, run_cases
 from integrations.control import checkpoint
 from integrations.omega import run_omega
@@ -69,6 +70,7 @@ def regression_cycle():
         "accepted": len(verified),
         "passed": sum(item["passed"] for item in results),
         "results": results,
+        "corpus": retain_cases(results),
     }
 
     record_event(

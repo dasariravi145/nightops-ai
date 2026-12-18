@@ -4,7 +4,9 @@ import json
 import time
 
 from agents.audit import record_event
+from agents.corpus import replay_corpus
 from agents.evidence import collect_evidence
+from agents.filesystem_checks import filesystem_cycle
 from agents.intelligence import engineering_backlog
 from agents.tester import Tester
 from agents.workflow import ROOT
@@ -24,6 +26,8 @@ def monitor_cycle():
         "checks": checks["status"],
         "evidence": evidence,
         "backlog": engineering_backlog(),
+        "regression_corpus": replay_corpus(),
+        "filesystem_checks": filesystem_cycle(),
         "elapsed_seconds": round(time.monotonic() - started, 2),
     }
 
@@ -33,5 +37,11 @@ def monitor_cycle():
         "tester",
         json.dumps(report, sort_keys=True),
     )
+
+    if report["regression_corpus"]["failed"]:
+        raise RuntimeError("Stored regression failed.")
+
+    if not all(report["filesystem_checks"].values()):
+        raise RuntimeError("Filesystem security regression failed.")
 
     return report
