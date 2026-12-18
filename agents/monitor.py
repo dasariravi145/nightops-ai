@@ -38,6 +38,9 @@ def monitor_cycle():
         json.dumps(report, sort_keys=True),
     )
 
+    if report["checks"] != "passed":
+        raise RuntimeError("Engineering verification failed.")
+
     if report["regression_corpus"]["failed"]:
         raise RuntimeError("Stored regression failed.")
 

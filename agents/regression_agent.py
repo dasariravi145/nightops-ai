@@ -3,7 +3,7 @@
 import json
 
 from agents.audit import record_event
-from agents.corpus import retain_cases
+from agents.corpus import load_cases, retain_cases
 from agents.regression import expected_policy, run_cases
 from integrations.control import checkpoint
 from integrations.omega import run_omega
@@ -13,6 +13,7 @@ from integrations.tirion import run_tirion
 def regression_cycle():
     checkpoint()
 
+    existing = load_cases()
     analysis = run_omega(
         "Identify workspace path security edge cases. "
         "Consider traversal, protected directories, "
@@ -27,7 +28,7 @@ def regression_cycle():
         'Each case must contain only "path" and "expected". '
         'Expected must be "allowed" or "denied". '
         "Use POSIX paths. No code or Markdown fences. "
-        f"Security analysis: {analysis['answer'][:4000]}"
+        f"Avoid previously retained paths: {existing!r}. Security analysis: {analysis['answer'][:4000]}"
     )
 
     checkpoint()
@@ -57,7 +58,7 @@ def regression_cycle():
         if case.get("expected") != expected_policy(path):
             continue
 
-        if case not in verified:
+        if case not in verified and case not in existing:
             verified.append(case)
 
     if not verified:

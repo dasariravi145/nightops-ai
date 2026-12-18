@@ -55,7 +55,7 @@ def run_session():
             ):
                 regression_batches += 1
                 try:
-                    regression_cycle()
+                    result = regression_cycle()
                 except control.ExecutionStopped:
                     raise
                 except (
@@ -71,6 +71,11 @@ def run_session():
                         "orchestrator",
                         type(exc).__name__,
                     )
+
+                else:
+                    if result["passed"] != result["accepted"]:
+                        record_event("SYSTEM", "regression_failure", "orchestrator")
+                        raise RuntimeError("AI regression mismatch.")
 
                 record_event(
                     "SYSTEM",
@@ -89,6 +94,15 @@ def run_session():
     except control.ExecutionStopped:
         record_event("SYSTEM", "session_cancelled", "orchestrator")
     finally:
+        if STOP_FILE.exists():
+            outcome = "operator_stopped"
+        elif time.monotonic() - started >= DURATION:
+            outcome = "execution_window_elapsed"
+        else:
+            outcome = "ended_early"
+
+        record_event("SYSTEM", "session_outcome", "orchestrator", outcome)
+
         control.SESSION_DEADLINE = None
         elapsed = int(time.monotonic() - started)
         record_event("SYSTEM", "scheduler_stopped", "orchestrator", f"Elapsed seconds: {elapsed}")
