@@ -1,0 +1,19 @@
+[project]
+name = "nightops-ai"
+version = "0.1.0"
+description = "An autonomous overnight DevOps engineering team"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.8"
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
