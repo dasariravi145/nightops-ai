@@ -25,3 +25,8 @@ htmlcov/
 # Runtime data
 logs/*
 !logs/.gitkeep
+
+# SonarQube generated files
+.scannerwork/
+.sonar/
+coverage.xml

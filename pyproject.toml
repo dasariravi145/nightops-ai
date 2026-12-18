@@ -3,11 +3,12 @@ name = "nightops-ai"
 version = "0.1.0"
 description = "An autonomous overnight DevOps engineering team"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = ["pysonar==1.11.0.6012", "requests==2.34.2"]
 
 [project.optional-dependencies]
 dev = [
     "pytest>=8.0",
+    "pytest-cov==7.1.0",
     "ruff>=0.8"
 ]
 

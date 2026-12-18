@@ -3,6 +3,7 @@
 import subprocess
 
 from integrations.omega import OmegaAdapter
+from integrations.sonar import SonarAdapter
 from integrations.tirion import TirionAdapter
 
 
@@ -13,6 +14,7 @@ class IntegrationManager:
         tools = {
             "tirion": TirionAdapter(),
             "omega": OmegaAdapter(),
+            "sonarqube": SonarAdapter(),
         }
 
         results = {}
