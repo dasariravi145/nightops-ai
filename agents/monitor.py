@@ -5,6 +5,7 @@ import time
 
 from agents.audit import record_event
 from agents.evidence import collect_evidence
+from agents.intelligence import engineering_backlog
 from agents.tester import Tester
 from agents.workflow import ROOT
 from integrations.control import checkpoint
@@ -22,6 +23,7 @@ def monitor_cycle():
     report = {
         "checks": checks["status"],
         "evidence": evidence,
+        "backlog": engineering_backlog(),
         "elapsed_seconds": round(time.monotonic() - started, 2),
     }
 

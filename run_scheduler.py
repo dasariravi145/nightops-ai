@@ -1,5 +1,7 @@
 """Time-bounded NIGHTOPS scheduler."""
 
+import json
+import subprocess
 import time
 
 from agents.audit import record_event
@@ -7,18 +9,24 @@ from agents.journal import JOURNAL
 from agents.locking import scheduler_lock
 from agents.maintenance import maintenance_cycle
 from agents.monitor import monitor_cycle
+from agents.regression_agent import regression_cycle
 from agents.workflow import STOP_FILE
 from integrations import control
+from integrations.budget import budget_status, remaining
 from run_queue import run_tasks as run_queue
 
 DURATION = 6 * 60 * 60
 INTERVAL = 60
 MONITOR_INTERVAL = 15 * 60
+REGRESSION_INTERVAL = 90 * 60
+MAX_REGRESSION_BATCHES = 4
 
 
 def run_session():
     started = time.monotonic()
     next_monitor = started
+    next_regression = started
+    regression_batches = 0
 
     record_event("SYSTEM", "scheduler_started", "orchestrator", "Six-hour execution window")
 
@@ -38,6 +46,39 @@ def run_session():
                 maintenance_cycle()
                 monitor_cycle()
                 next_monitor = time.monotonic() + MONITOR_INTERVAL
+
+            if (
+                time.monotonic() >= next_regression
+                and regression_batches < MAX_REGRESSION_BATCHES
+                and remaining("omega") > 0
+                and remaining("tirion") > 0
+            ):
+                regression_batches += 1
+                try:
+                    regression_cycle()
+                except control.ExecutionStopped:
+                    raise
+                except (
+                    RuntimeError,
+                    ValueError,
+                    OSError,
+                    TypeError,
+                    subprocess.SubprocessError,
+                ) as exc:
+                    record_event(
+                        "REGRESSION",
+                        "batch_failed",
+                        "orchestrator",
+                        type(exc).__name__,
+                    )
+
+                record_event(
+                    "SYSTEM",
+                    "ai_budget_status",
+                    "orchestrator",
+                    json.dumps(budget_status()),
+                )
+                next_regression = time.monotonic() + REGRESSION_INTERVAL
 
             for _ in range(INTERVAL):
                 if STOP_FILE.exists():
