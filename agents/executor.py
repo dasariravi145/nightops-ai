@@ -39,12 +39,24 @@ def execute_task(item):
         f"Task: {task.description}\n"
         f"Evidence: {evidence}\n"
         f"Analysis: {analysis['answer']}\n"
-        "Write the final Markdown document. "
+        "Return the completed Markdown report, not an execution plan. "
+        "Include concrete findings supported by supplied evidence. "
+        "Do not return XML planning tags or invented measurements. "
         "Do not use tools or modify files.",
     )
 
     if not content.strip():
         raise RuntimeError("Empty document generated.")
+
+    planning_tags = (
+        "<objective>",
+        "<prompted_by>",
+        "<acceptance_criteria>",
+        "<steps>",
+    )
+
+    if any(tag in content.lower() for tag in planning_tags):
+        raise ValueError("Planning output is not a completed report.")
 
     workflow.log(task, "developer", "tirion_completed")
     workflow.checkpoint()

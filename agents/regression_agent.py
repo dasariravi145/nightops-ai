@@ -42,9 +42,15 @@ def regression_cycle():
         if not isinstance(case, dict):
             continue
 
+        if set(case) != {"path", "expected"}:
+            continue
+
         path = case.get("path")
 
         if not isinstance(path, str) or not 1 <= len(path) <= 200:
+            continue
+
+        if any(ord(char) < 32 for char in path):
             continue
 
         if case.get("expected") != expected_policy(path):

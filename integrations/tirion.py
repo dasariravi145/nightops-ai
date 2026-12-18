@@ -36,7 +36,7 @@ def run_tirion(prompt: str) -> str:
         "--cd",
         windows_root,
         "--mode",
-        "plan",
+        "ask",
         "--access",
         "manual",
         "--shell-sandbox",

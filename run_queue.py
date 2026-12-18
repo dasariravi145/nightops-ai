@@ -13,6 +13,7 @@ from agents.manifest import validate_queue
 from agents.state import load_state, save_state
 from agents.workflow import ROOT, STOP_FILE
 from integrations.control import ExecutionStopped, checkpoint
+from integrations.recovery import failure_category
 
 
 def run_tasks():
@@ -61,7 +62,7 @@ def run_tasks():
         ) as exc:
             state[task_id] = "failed"
             save_state(state)
-            record_event(task_id, "task_failed", "orchestrator", type(exc).__name__)
+            record_event(task_id, "task_failed", "orchestrator", failure_category(exc))
             if STOP_FILE.exists() or JOURNAL.exists():
                 break
             continue
