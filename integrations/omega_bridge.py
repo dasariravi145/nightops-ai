@@ -195,6 +195,7 @@ def run_omega_coordinated_workflow(
         safe_desc = "Inspect repository health"
     if safe_desc.startswith("-"):
         safe_desc = f"Task: {safe_desc.lstrip('- ') or 'Inspect repository health'}"
+    safe_desc = safe_desc[:500]
 
     safe_approved_files: list[str] = []
     for rel_path in approved_files:
@@ -204,6 +205,19 @@ def run_omega_coordinated_workflow(
         if normalized.startswith("-"):
             raise PermissionError("Invalid approved file path for Omega workflow.")
         safe_approved_files.append(normalized)
+
+    safe_checkpoint: str | None = None
+    if checkpoint_path:
+        cp_raw = str(checkpoint_path).strip()
+        if (
+            not cp_raw
+            or cp_raw.startswith("-")
+            or "\x00" in cp_raw
+            or ".." in Path(cp_raw).parts
+            or Path(cp_raw).suffix.lower() != ".json"
+        ):
+            raise PermissionError("Invalid checkpoint path for Omega workflow.")
+        safe_checkpoint = cp_raw
 
     command = [
         runtime_info["node_executable"],
@@ -223,8 +237,8 @@ def run_omega_coordinated_workflow(
         command.append("--query-sonar")
     if run_sonar_gate:
         command.append("--run-sonar-gate")
-    if checkpoint_path:
-        command.extend(["--checkpoint", checkpoint_path])
+    if safe_checkpoint:
+        command.extend(["--checkpoint", safe_checkpoint])
 
     child_env = (
         scrub_child_env(os.environ)

@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from agents.contracts import AgentHandoffContract
 from agents.platform_compat import exclusive_file_lock
+from agents.safety import _is_link_or_reparse
 from agents.state import load_state as load_legacy_state
 from agents.state import save_state as save_legacy_state
 from integrations.control import ROOT, STOP_FILE
@@ -75,6 +76,8 @@ def compute_integrity_sha256(payload: dict[str, Any]) -> str:
 
 def verify_omega_checkpoint_file(checkpoint_path: Path) -> dict[str, Any]:
     """Load and verify a durable Omega checkpoint file, failing closed on corruption."""
+    if _is_link_or_reparse(checkpoint_path):
+        raise WorkflowStateCorruptionError("Symlinked Omega checkpoint is not allowed.")
     if not checkpoint_path.is_file():
         raise FileNotFoundError(f"Omega checkpoint not found: {checkpoint_path.name}")
     try:
@@ -89,9 +92,21 @@ def verify_omega_checkpoint_file(checkpoint_path: Path) -> dict[str, Any]:
         if required not in envelope:
             raise WorkflowStateCorruptionError(f"Omega checkpoint missing '{required}'.")
 
+    if not isinstance(envelope.get("workflowRunId"), str) or not envelope["workflowRunId"]:
+        raise WorkflowStateCorruptionError("Omega checkpoint has invalid workflowRunId.")
+
     checkpoint_obj = envelope.get("checkpoint")
     if not isinstance(checkpoint_obj, dict) or not isinstance(checkpoint_obj.get("state"), dict):
         raise WorkflowStateCorruptionError("Omega checkpoint missing valid state object.")
+
+    for list_field in ("completedNodeIds", "nextNodeIds"):
+        val = checkpoint_obj.get(list_field)
+        if val is not None and (
+            not isinstance(val, list) or not all(isinstance(item, str) for item in val)
+        ):
+            raise WorkflowStateCorruptionError(
+                f"Omega checkpoint has invalid {list_field} entries."
+            )
 
     stored_hash = envelope.get("integritySha256")
     if isinstance(stored_hash, str):

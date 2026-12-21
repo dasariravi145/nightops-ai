@@ -7,7 +7,9 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from shutil import which
 
+from agents.platform_compat import resolve_node_executable, resolve_tirion_executable
 from agents.safety import _is_link_or_reparse
 from integrations.control import checkpoint
 
@@ -61,64 +63,78 @@ def _validate_python_command(args: list[str], exe: str) -> list[str]:
         module = _ensure_safe_arg(args[1])
         tail = args[2:]
         if module == "pytest":
-            validated_tail: list[str] = []
+            pytest_opts: list[str] = []
+            pytest_targets: list[str] = []
             for item in tail:
                 tok = _ensure_safe_arg(item)
                 if tok in {"-q", "--quiet", "--cov-report=xml", "--cov-report=term"}:
-                    validated_tail.append(tok)
+                    pytest_opts.append(tok)
                 elif tok.startswith("--cov="):
                     cov_target = tok.split("=", 1)[1]
                     if not _COV_MODULE_RE.fullmatch(cov_target):
                         raise PermissionError(f"Unsafe pytest --cov target: {tok!r}")
-                    validated_tail.append(tok)
+                    pytest_opts.append(tok)
                 elif tok.startswith("--cov-report=xml:"):
                     report_path = _validate_non_flag_path(tok.split(":", 1)[1])
-                    validated_tail.append(f"--cov-report=xml:{report_path}")
+                    pytest_opts.append(f"--cov-report=xml:{report_path}")
+                elif tok == "--":
+                    continue
                 elif not tok.startswith("-"):
-                    validated_tail.append(_validate_non_flag_path(tok, allow_dot=True))
+                    pytest_targets.append(_validate_non_flag_path(tok, allow_dot=True))
                 else:
                     raise PermissionError(f"Disallowed pytest argument: {tok!r}")
-            return [exe, "-m", "pytest", *validated_tail]
+            if pytest_targets:
+                return [exe, "-m", "pytest", *pytest_opts, "--", *pytest_targets]
+            return [exe, "-m", "pytest", *pytest_opts]
 
         if module == "ruff":
             if not tail or tail[0] != "check":
                 raise PermissionError("Only 'ruff check' subcommand is permitted.")
-            validated_ruff = ["check"]
+            ruff_opts: list[str] = ["check"]
+            ruff_targets: list[str] = []
             idx = 1
             after_double_dash = False
             while idx < len(tail):
                 tok = _ensure_safe_arg(tail[idx])
                 if after_double_dash:
-                    validated_ruff.append(_validate_non_flag_path(tok))
+                    ruff_targets.append(_validate_non_flag_path(tok, allow_dot=True))
                     idx += 1
                     continue
                 if tok == "--":
                     after_double_dash = True
-                    validated_ruff.append(tok)
-                elif tok in {"--fix-only", "--no-unsafe-fixes", "-", "."}:
-                    validated_ruff.append(tok)
+                elif tok in {"--fix-only", "--no-unsafe-fixes"}:
+                    ruff_opts.append(tok)
+                elif tok in {"-", "."}:
+                    ruff_targets.append(tok)
                 elif tok == "--output-format":
                     idx += 1
                     allowed_fmts = {"json", "text", "concise", "full"}
                     if idx >= len(tail) or tail[idx] not in allowed_fmts:
                         raise PermissionError("Invalid ruff --output-format argument.")
-                    validated_ruff.extend([tok, tail[idx]])
+                    ruff_opts.extend([tok, tail[idx]])
                 elif tok == "--select":
                     idx += 1
                     if idx >= len(tail) or not _RUFF_SELECT_RE.fullmatch(tail[idx]):
                         raise PermissionError("Invalid ruff --select rule set.")
-                    validated_ruff.extend([tok, tail[idx]])
+                    ruff_opts.extend([tok, tail[idx]])
                 elif tok == "--stdin-filename":
                     idx += 1
                     if idx >= len(tail):
                         raise ValueError("Missing value for --stdin-filename.")
-                    validated_ruff.extend([tok, _validate_non_flag_path(tail[idx])])
+                    ruff_opts.extend([tok, _validate_non_flag_path(tail[idx])])
                 elif not tok.startswith("-"):
-                    validated_ruff.append(_validate_non_flag_path(tok, allow_dot=True))
+                    ruff_targets.append(_validate_non_flag_path(tok, allow_dot=True))
                 else:
                     raise PermissionError(f"Disallowed ruff argument: {tok!r}")
                 idx += 1
-            return [exe, "-m", "ruff", *validated_ruff]
+            if ruff_targets:
+                if ruff_targets == ["-"]:
+                    return [exe, "-m", "ruff", *ruff_opts, "-"]
+                if "-" in ruff_targets:
+                    non_dash = [t for t in ruff_targets if t != "-"]
+                    return [exe, "-m", "ruff", *ruff_opts, "--", *non_dash, "-"]
+                return [exe, "-m", "ruff", *ruff_opts, "--", *ruff_targets]
+            return [exe, "-m", "ruff", *ruff_opts]
 
         raise PermissionError(f"Unauthorized Python module for run_process: {module!r}")
 
@@ -207,11 +223,22 @@ def _validate_node_command(args: list[str], exe: str) -> list[str]:
             raise ValueError("Unsupported workflow mode argument.")
         if flag == "--task-id" and (not _TASK_OR_ID_RE.fullmatch(val) or val.startswith("-")):
             raise PermissionError("Unsafe task-id passed to Omega workflow.")
-        if flag in {"--python", "--checkpoint"} and val.startswith("-"):
-            raise PermissionError(f"Potential option injection in {flag}.")
+        if flag == "--python":
+            _validate_non_flag_path(val)
+            try:
+                if val != sys.executable and Path(val).resolve() != Path(sys.executable).resolve():
+                    raise PermissionError("Untrusted --python executable for Omega workflow.")
+            except OSError as exc:
+                raise PermissionError("Invalid --python path for Omega workflow.") from exc
+        if flag == "--checkpoint":
+            cp = _validate_non_flag_path(val)
+            if Path(cp).suffix.lower() != ".json":
+                raise PermissionError("Checkpoint argument must be a .json file path.")
         if flag == "--approved-file":
             _validate_non_flag_path(val)
-        if flag == "--description" and (not val.strip() or val.startswith("-")):
+        if flag == "--description" and (
+            not val.strip() or val.startswith("-") or len(val) > 500
+        ):
             raise PermissionError("Unsafe description value passed to Omega workflow.")
         validated.extend([flag, val])
         idx += 1
@@ -315,36 +342,85 @@ def _validate_omega_command(args: list[str], exe: str) -> list[str]:
     return validated
 
 
+def _is_bare_name(exe: str) -> bool:
+    return "/" not in exe and "\\" not in exe
+
+
+def _resolve_trusted_system_bin(exe: str, bare_names: frozenset[str], tool_name: str) -> str:
+    """Resolve an allowed bare binary name or verify explicit binary matches system PATH."""
+    if _is_bare_name(exe):
+        resolved_which = which(exe) or which(tool_name)
+        return resolved_which or exe
+    resolved_exe = Path(exe).resolve()
+    which_hit = which(tool_name)
+    if which_hit and resolved_exe == Path(which_hit).resolve():
+        return str(resolved_exe)
+    raise PermissionError(f"Untrusted {tool_name} binary path: {exe!r}")
+
+
+def _resolve_trusted_node(exe: str) -> str:
+    configured = resolve_node_executable()
+    if _is_bare_name(exe):
+        return configured if not _is_bare_name(configured) else (which("node") or exe)
+    try:
+        resolved_exe = Path(exe).resolve()
+        if resolved_exe == Path(configured).resolve():
+            return str(resolved_exe)
+        which_node = which("node")
+        if which_node and resolved_exe == Path(which_node).resolve():
+            return str(resolved_exe)
+    except OSError as exc:
+        raise PermissionError("Invalid Node executable path.") from exc
+    raise PermissionError(f"Untrusted Node binary path: {exe!r}")
+
+
+def _resolve_trusted_tirion(exe: str) -> str:
+    if _is_bare_name(exe):
+        return exe
+    configured = resolve_tirion_executable()
+    try:
+        if Path(exe).resolve() == configured.resolve():
+            return str(configured.resolve())
+    except OSError as exc:
+        raise PermissionError("Invalid Tirion executable path.") from exc
+    raise PermissionError(f"Untrusted Tirion binary path: {exe!r}")
+
+
 def _validate_command(command: object) -> list[str]:
-    """Enforce executable allowlist and command-specific argument validation."""
+    """Enforce trusted executable resolution and command-specific argument validation."""
     if not isinstance(command, (list, tuple)) or not command:
         raise ValueError("Subprocess command must be a non-empty argument list.")
     exe = _ensure_safe_arg(command[0])
-    if not exe or exe.startswith("-"):
+    if not exe or exe.startswith("-") or ".." in Path(exe).parts:
         raise PermissionError("Invalid subprocess executable.")
     tail = [_ensure_safe_arg(a, allow_newlines=True) for a in command[1:]]
     base = Path(exe).name.lower()
 
     try:
         is_active_python = exe == sys.executable or (
-            ("/" in exe or "\\" in exe)
-            and Path(exe).resolve() == Path(sys.executable).resolve()
+            Path(exe).resolve() == Path(sys.executable).resolve()
         )
     except OSError:
         is_active_python = False
 
-    if is_active_python or base in _PYTHON_BASENAMES:
-        return _validate_python_command(tail, exe)
+    if is_active_python or (_is_bare_name(exe) and base in _PYTHON_BASENAMES):
+        if not is_active_python:
+            raise PermissionError("Python execution is restricted to the active interpreter.")
+        return _validate_python_command(tail, sys.executable)
     if base in _GIT_BASENAMES:
-        return _validate_git_command(tail, exe)
+        trusted_git = _resolve_trusted_system_bin(exe, _GIT_BASENAMES, "git")
+        return _validate_git_command(tail, trusted_git)
     if base in _NODE_BASENAMES:
-        return _validate_node_command(tail, exe)
+        trusted_node = _resolve_trusted_node(exe)
+        return _validate_node_command(tail, trusted_node)
     if base in _TIRION_BASENAMES:
-        return _validate_tirion_command(tail, exe)
+        trusted_tirion = _resolve_trusted_tirion(exe)
+        return _validate_tirion_command(tail, trusted_tirion)
     if base in _OMEGA_BASENAMES:
-        return _validate_omega_command(tail, exe)
+        trusted_omega = _resolve_trusted_system_bin(exe, _OMEGA_BASENAMES, "omega")
+        return _validate_omega_command(tail, trusted_omega)
     if base in _PYSONAR_BASENAMES and not tail:
-        return [exe]
+        return [_resolve_trusted_system_bin(exe, _PYSONAR_BASENAMES, "pysonar")]
     raise PermissionError(f"Unauthorized executable for run_process: {base!r}")
 
 
@@ -361,6 +437,8 @@ def run_process(command, *, timeout=120, check=True, capture_output=True, text=T
     cwd = kwargs.get("cwd")
     if cwd is not None:
         cwd_str = _ensure_safe_arg(os.fspath(cwd))
+        if ".." in Path(cwd_str).parts:
+            raise PermissionError("Path traversal segment is not permitted in cwd.")
         cwd_path = Path(cwd_str)
         if not cwd_path.is_dir():
             raise ValueError("Subprocess working directory must exist.")

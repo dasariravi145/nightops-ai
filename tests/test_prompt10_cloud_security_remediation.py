@@ -32,8 +32,10 @@ from integrations.process import run_process
 def test_finding1_dashboard_xss_content_type_headers_and_symlink_boundaries(
     tmp_path: Path,
 ) -> None:
+    from agents.workflow_state import compute_integrity_sha256
+
     ws = tmp_path / "dash_sec_ws"
-    (ws / "logs").mkdir(parents=True)
+    (ws / "logs" / "omega-checkpoints").mkdir(parents=True)
     (ws / "tasks").mkdir(parents=True)
     (ws / "logs" / "events.jsonl").write_text(
         json.dumps(
@@ -49,6 +51,32 @@ def test_finding1_dashboard_xss_content_type_headers_and_symlink_boundaries(
         encoding="utf-8",
     )
     (ws / "tasks" / "queue.json").write_text("[]", encoding="utf-8")
+
+    # Malicious script payload inside a signed Omega checkpoint (Issue A flow)
+    cp_env = {
+        "schemaVersion": 1,
+        "taskId": "TASK-XSS",
+        "sessionId": "sess-xss",
+        "workflowId": "wf",
+        "workflowVersion": "1.0.0",
+        "workflowRunId": "run-<script>alert(1)</script>",
+        "checkpointSequence": 2,
+        "checkpoint": {
+            "phase": "after_superstep",
+            "superstep": 1,
+            "completedNodeIds": ["<svg/onload=alert(1)>"],
+            "nextNodeIds": ["final"],
+            "state": {"input": {"taskId": "TASK-XSS"}},
+        },
+    }
+    cp_env["integritySha256"] = compute_integrity_sha256(cp_env)
+    (ws / "logs" / "omega-checkpoints" / "TASK-XSS.checkpoint.json").write_text(
+        json.dumps(cp_env), encoding="utf-8"
+    )
+    if os.name == "posix":
+        (ws / "logs" / "omega-checkpoints" / "LINK.checkpoint.json").symlink_to(
+            tmp_path / "secret.txt"
+        )
 
     assets = tmp_path / "assets"
     assets.mkdir()
@@ -72,14 +100,28 @@ def test_finding1_dashboard_xss_content_type_headers_and_symlink_boundaries(
     t.start()
     try:
         base = f"http://127.0.0.1:{port}"
-        with urlopen(f"{base}/api/snapshot", timeout=5) as resp:
-            raw_body = resp.read().decode("utf-8")
-            assert "<img" not in raw_body
-            assert "\\u003cimg" in raw_body
-            assert resp.headers.get("Content-Type") == "application/json; charset=utf-8"
-            assert resp.headers.get("X-Content-Type-Options") == "nosniff"
-            assert resp.headers.get("X-Frame-Options") == "DENY"
-            assert "script-src 'self'" in (resp.headers.get("Content-Security-Policy") or "")
+        for ep in ("/api/snapshot", "/api/health", "/api/morning-report"):
+            with urlopen(f"{base}{ep}", timeout=5) as resp:
+                raw_body = resp.read().decode("utf-8")
+                assert "&lt;" not in raw_body
+                parsed_json = json.loads(raw_body)
+                assert isinstance(parsed_json, dict)
+                assert resp.headers.get("Content-Type") == "application/json; charset=utf-8"
+                assert resp.headers.get("X-Content-Type-Options") == "nosniff"
+                assert resp.headers.get("X-Download-Options") == "noopen"
+                assert resp.headers.get("X-Frame-Options") == "DENY"
+                assert "script-src 'self'" in (
+                    resp.headers.get("Content-Security-Policy") or ""
+                )
+                if ep == "/api/snapshot":
+                    latest_cp = parsed_json["recovery_center"]["latest_checkpoint"]
+                    assert latest_cp["workflow_run_id"] == "run-<script>alert(1)</script>"
+                    assert latest_cp["completed_node_ids"] == ["<svg/onload=alert(1)>"]
+                    assert parsed_json["recent_activity"][0]["details"] == "<img src=x onerror=alert(1)>"
+                    if os.name == "posix":
+                        assert "LINK.checkpoint.json" in (
+                            parsed_json["diagnostics"]["corrupt_checkpoints"]
+                        )
 
         # Unexpected morning-report format rejected with 400
         with pytest.raises(HTTPError) as fmt_exc:
@@ -98,10 +140,13 @@ def test_finding1_dashboard_xss_content_type_headers_and_symlink_boundaries(
             assert resp.read() == b""
             assert resp.headers.get("Content-Type") == "text/html; charset=utf-8"
 
-        # CRLF or unsafe Content-Type rejected directly in _write_bytes
+        # CRLF, HTML/JS in _write_bytes, or JSON in _write_static_asset rejected strictly
         handler = object.__new__(run_dashboard.DashboardRequestHandler)
+        for bad_api_ct in ("image/svg+xml", "text/html; charset=utf-8", "text/javascript; charset=utf-8"):
+            with pytest.raises(ValueError):
+                handler._write_bytes(200, b"<svg/>", bad_api_ct)
         with pytest.raises(ValueError):
-            handler._write_bytes(200, b"<svg/>", "image/svg+xml")
+            handler._write_static_asset(200, b"{}", "application/json; charset=utf-8")
         with pytest.raises(ValueError):
             handler._write_bytes(
                 200,
@@ -332,22 +377,23 @@ def test_finding5_run_process_command_and_argument_injection_blocks(
         desc_idx = sent_cmd.index("--description") + 1
         assert not sent_cmd[desc_idx].startswith("-")
 
-    # 5. Legitimate command shapes pass _validate_command cleanly across all 6 binaries
+    # 5. Legitimate command shapes pass _validate_command with trusted binaries
     from integrations.process import _validate_command
 
     repo_root = REPO_ROOT
-    assert _validate_command(["pysonar"]) == ["pysonar"]
-    assert _validate_command(["omega", "--version"]) == ["omega", "--version"]
-    assert _validate_command(["tirion", "--version"]) == ["tirion", "--version"]
-    assert _validate_command(["node", "--version"]) == ["node", "--version"]
-    assert _validate_command(["git", "-C", str(repo_root), "rev-parse", "HEAD"]) == [
-        "git",
+    assert Path(_validate_command(["pysonar"])[0]).name == "pysonar"
+    assert Path(_validate_command(["omega", "--version"])[0]).name == "omega"
+    assert _validate_command(["omega", "--version"])[1:] == ["--version"]
+    assert Path(_validate_command(["tirion", "--version"])[0]).name == "tirion"
+    assert Path(_validate_command(["node", "--version"])[0]).name == "node"
+    git_validated = _validate_command(["git", "-C", str(repo_root), "rev-parse", "HEAD"])
+    assert Path(git_validated[0]).name == "git" and git_validated[1:] == [
         "-C",
         str(repo_root),
         "rev-parse",
         "HEAD",
     ]
-    assert _validate_command(
+    ruff_validated = _validate_command(
         [
             sys.executable,
             "-m",
@@ -361,8 +407,9 @@ def test_finding5_run_process_command_and_argument_injection_blocks(
             "agents/safety.py",
             "-",
         ]
-    )[:3] == [sys.executable, "-m", "ruff"]
-    assert _validate_command(
+    )
+    assert ruff_validated[:4] == [sys.executable, "-m", "ruff", "check"]
+    pytest_validated = _validate_command(
         [
             sys.executable,
             "-m",
@@ -371,7 +418,8 @@ def test_finding5_run_process_command_and_argument_injection_blocks(
             "--cov=agents",
             "--cov-report=xml",
         ]
-    )[:3] == [sys.executable, "-m", "pytest"]
+    )
+    assert pytest_validated[:3] == [sys.executable, "-m", "pytest"]
     omega_script = str(repo_root / "omega_runtime" / "nightops_workflow.mjs")
     assert _validate_command(
         [
@@ -388,6 +436,22 @@ def test_finding5_run_process_command_and_argument_injection_blocks(
             "--query-sonar",
         ]
     )[1] == omega_script
+
+    # 6. Reject untrusted explicit binary paths & unsafe node --python / --checkpoint overrides
+    for bad_exe in (
+        ["/tmp/attacker/git", "status", "--porcelain"],
+        ["/tmp/attacker/node", "--version"],
+        ["/tmp/attacker/python", "-c", "print(1)"],
+        ["/tmp/attacker/tirion", "--version"],
+        ["/tmp/attacker/omega", "--version"],
+        ["/tmp/attacker/pysonar"],
+        ["node", omega_script, "--python", "/bin/sh"],
+        ["node", omega_script, "--checkpoint", "../escape.json"],
+        ["node", omega_script, "--checkpoint", "not_json.txt"],
+        ["node", omega_script, "--description", "x" * 501],
+    ):
+        with pytest.raises(PermissionError):
+            _validate_command(bad_exe)
 
 
 def test_finding5_validator_exhaustive_branches(tmp_path: Path) -> None:
@@ -445,7 +509,8 @@ def test_finding5_validator_exhaustive_branches(tmp_path: Path) -> None:
         "--input",
         "Analyze task",
     ]
-    assert _validate_command(valid_omega)[:2] == ["omega", "run"]
+    omega_valid_cmd = _validate_command(valid_omega)
+    assert Path(omega_valid_cmd[0]).name == "omega" and omega_valid_cmd[1] == "run"
     assert (
         _validate_command(["git", "-C", str(REPO_ROOT), "rev-parse", "--abbrev-ref", "HEAD"])[-1]
         == "HEAD"
@@ -458,21 +523,18 @@ def test_finding5_validator_exhaustive_branches(tmp_path: Path) -> None:
         sys.executable,
         str(script_file),
     ]
-    assert (
-        _validate_command(
-            [
-                sys.executable,
-                "-m",
-                "ruff",
-                "check",
-                "--fix-only",
-                "--no-unsafe-fixes",
-                "--",
-                "agents/a.py",
-            ]
-        )[-1]
-        == "agents/a.py"
+    ruff_with_term = _validate_command(
+        [
+            sys.executable,
+            "-m",
+            "ruff",
+            "check",
+            "--fix-only",
+            "--no-unsafe-fixes",
+            "agents/a.py",
+        ]
     )
+    assert ruff_with_term[-2:] == ["--", "agents/a.py"]
     assert _validate_command(
         [sys.executable, "-m", "pytest", "-q", f"--cov-report=xml:{tmp_path / 'cov.xml'}"]
     )[1:3] == ["-m", "pytest"]

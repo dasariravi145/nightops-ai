@@ -1,6 +1,7 @@
 """Read-only, sanitized dashboard and Morning Report contracts for NIGHTOPS AI."""
 
 import json
+import re
 from collections import deque
 from datetime import UTC, datetime
 from pathlib import Path
@@ -9,6 +10,7 @@ from typing import Any
 from agents.audit import sanitize_audit_value
 from agents.contracts import fence_untrusted_text
 from agents.repo_onboarding import get_active_repository
+from agents.safety import _is_link_or_reparse
 from agents.session_accounting import summarize_recorded_sessions
 from agents.telemetry import (
     collect_host_resources,
@@ -311,32 +313,61 @@ def _load_change_proposals(workspace: Path) -> tuple[list[dict[str, Any]], int]:
     return proposals, corrupt
 
 
+_CTRL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _clean_checkpoint_str(value: Any, *, max_len: int = 160) -> str | None:
+    if value is None:
+        return None
+    cleaned = _CTRL_CHARS_RE.sub("", str(value)).strip()
+    return cleaned[:max_len] if cleaned else None
+
+
+def _clean_checkpoint_str_list(values: Any, *, max_items: int = 32) -> list[str]:
+    if not isinstance(values, list):
+        return []
+    result: list[str] = []
+    for item in values[:max_items]:
+        cleaned = _clean_checkpoint_str(item, max_len=120)
+        if cleaned is not None:
+            result.append(cleaned)
+    return result
+
+
 def _load_checkpoints_summary(workspace: Path) -> dict[str, Any]:
     cp_dir = workspace / "logs" / "omega-checkpoints"
-    if not cp_dir.is_dir():
+    if _is_link_or_reparse(cp_dir) or not cp_dir.is_dir():
         return {"latest": None, "history": [], "corrupt_files": []}
+    resolved_cp_dir = cp_dir.resolve()
 
     verified: list[dict[str, Any]] = []
     corrupt_files: list[str] = []
-    for cp_file in sorted(cp_dir.glob("*.checkpoint.json"))[:20]:
+    for cp_file in sorted(resolved_cp_dir.glob("*.checkpoint.json"))[:20]:
+        if _is_link_or_reparse(cp_file) or not cp_file.resolve().is_relative_to(resolved_cp_dir):
+            corrupt_files.append(cp_file.name)
+            continue
         try:
             env = verify_omega_checkpoint_file(cp_file)
             cp = env.get("checkpoint") or {}
+            seq = env.get("checkpointSequence", 0)
+            step = cp.get("superstep")
             verified.append(
                 _sanitize_for_ui(
                     {
                         "file": cp_file.name,
-                        "task_id": env.get("taskId"),
-                        "session_id": env.get("sessionId"),
-                        "workflow_id": env.get("workflowId"),
-                        "workflow_version": env.get("workflowVersion"),
-                        "workflow_run_id": env.get("workflowRunId"),
-                        "checkpoint_sequence": env.get("checkpointSequence", 0),
-                        "saved_at": env.get("savedAt"),
-                        "phase": cp.get("phase"),
-                        "superstep": cp.get("superstep"),
-                        "completed_node_ids": cp.get("completedNodeIds", []),
-                        "next_node_ids": cp.get("nextNodeIds", []),
+                        "task_id": _clean_checkpoint_str(env.get("taskId")),
+                        "session_id": _clean_checkpoint_str(env.get("sessionId")),
+                        "workflow_id": _clean_checkpoint_str(env.get("workflowId")),
+                        "workflow_version": _clean_checkpoint_str(env.get("workflowVersion"), max_len=40),
+                        "workflow_run_id": _clean_checkpoint_str(env.get("workflowRunId")),
+                        "checkpoint_sequence": seq if isinstance(seq, int) else 0,
+                        "saved_at": _clean_checkpoint_str(env.get("savedAt"), max_len=64),
+                        "phase": _clean_checkpoint_str(cp.get("phase"), max_len=64),
+                        "superstep": step if isinstance(step, int) else None,
+                        "completed_node_ids": _clean_checkpoint_str_list(
+                            cp.get("completedNodeIds")
+                        ),
+                        "next_node_ids": _clean_checkpoint_str_list(cp.get("nextNodeIds")),
                     },
                     workspace,
                 )
@@ -345,7 +376,12 @@ def _load_checkpoints_summary(workspace: Path) -> dict[str, Any]:
             corrupt_files.append(cp_file.name)
 
     history_entries: list[dict[str, Any]] = []
-    for hist_file in sorted(cp_dir.glob("*.checkpoints.jsonl"))[:10]:
+    for hist_file in sorted(resolved_cp_dir.glob("*.checkpoints.jsonl"))[:10]:
+        if _is_link_or_reparse(hist_file) or not hist_file.resolve().is_relative_to(
+            resolved_cp_dir
+        ):
+            corrupt_files.append(hist_file.name)
+            continue
         try:
             lines = hist_file.read_text(encoding="utf-8", errors="replace").splitlines()[-25:]
         except OSError:

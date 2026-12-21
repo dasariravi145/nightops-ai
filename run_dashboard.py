@@ -44,11 +44,16 @@ STATIC_ASSETS: dict[str, tuple[str, str]] = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
 }
 
-ALLOWED_RESPONSE_CONTENT_TYPES = frozenset(
+STATIC_RESPONSE_CONTENT_TYPES = frozenset(
     {
         "text/html; charset=utf-8",
         "text/css; charset=utf-8",
         "text/javascript; charset=utf-8",
+    }
+)
+
+ALLOWED_RESPONSE_CONTENT_TYPES = frozenset(
+    {
         "application/json; charset=utf-8",
         "text/markdown; charset=utf-8",
         "text/csv; charset=utf-8",
@@ -222,7 +227,7 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         # Suppress default stdout request spam during tests and local runs.
         return
 
-    def _send_security_headers(self) -> None:
+    def _send_security_headers(self, *, is_static: bool = False) -> None:
         self.send_header("Content-Security-Policy", CSP_HEADER)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
@@ -230,6 +235,37 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
         self.send_header("Cache-Control", "no-store, max-age=0")
+        if not is_static:
+            self.send_header("X-Download-Options", "noopen")
+
+    def _write_static_asset(
+        self,
+        status: int,
+        body: bytes,
+        content_type: str,
+        *,
+        head_only: bool = False,
+    ) -> None:
+        """Write preloaded, startup-verified immutable static HTML/CSS/JS assets."""
+        if content_type not in STATIC_RESPONSE_CONTENT_TYPES:
+            raise ValueError("Unsupported static asset content type.")
+        if not isinstance(body, bytes):
+            raise TypeError("Static asset body must be immutable bytes.")
+        if len(body) > MAX_RESPONSE_BYTES:
+            self._send_json(
+                HTTPStatus.INTERNAL_SERVER_ERROR,
+                {"error": "response_too_large"},
+                head_only=head_only,
+            )
+            return
+
+        self.send_response(status)
+        self._send_security_headers(is_static=True)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if not head_only:
+            self.wfile.write(body)
 
     def _write_bytes(
         self,
@@ -240,15 +276,16 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         head_only: bool = False,
         extra_headers: dict[str, str] | None = None,
     ) -> None:
+        """Write strictly non-HTML, non-script dynamic API and attachment payloads."""
         if content_type not in ALLOWED_RESPONSE_CONTENT_TYPES:
-            raise ValueError("Unsupported response content type.")
+            raise ValueError("Unsupported non-executable API response content type.")
         if not isinstance(body, bytes):
             raise TypeError("Response body must be immutable bytes.")
 
         if len(body) > MAX_RESPONSE_BYTES:
             payload = json.dumps({"error": "response_too_large"}).encode("utf-8")
             self.send_response(HTTPStatus.INTERNAL_SERVER_ERROR)
-            self._send_security_headers()
+            self._send_security_headers(is_static=False)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
@@ -264,7 +301,7 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 sanitized_headers.append((key, val))
 
         self.send_response(status)
-        self._send_security_headers()
+        self._send_security_headers(is_static=False)
         for key, val in sanitized_headers:
             self.send_header(key, val)
         self.send_header("Content-Type", content_type)
@@ -276,15 +313,7 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
     def _send_json(
         self, status: int, data: dict[str, Any], *, head_only: bool = False
     ) -> None:
-        text = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
-        safe_text = (
-            text.replace("&", "\\u0026")
-            .replace("<", "\\u003c")
-            .replace(">", "\\u003e")
-            .replace("\u2028", "\\u2028")
-            .replace("\u2029", "\\u2029")
-        )
-        encoded = safe_text.encode("utf-8")
+        encoded = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         self._write_bytes(
             status,
             encoded,
@@ -438,7 +467,7 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         if err_code is not None or content is None:
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "asset_not_found"}, head_only=head_only)
             return
-        self._write_bytes(HTTPStatus.OK, content, content_type, head_only=head_only)
+        self._write_static_asset(HTTPStatus.OK, content, content_type, head_only=head_only)
 
     def _serve_activity(
         self,
