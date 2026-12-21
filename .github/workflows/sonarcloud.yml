@@ -55,8 +55,14 @@ jobs:
             --cov=export_run_evidence \
             --cov-report=xml:coverage.xml
 
+      - name: Prepare Cloud scanner configuration
+        run: |
+          sed -i '/^[[:space:]]*sonar\.host\.url[[:space:]]*=/d' sonar-project.properties
+          unset SONAR_HOST_URL
+          echo 'SONAR_HOST_URL=' >> "$GITHUB_ENV"
+
       - name: Official SonarQube Cloud Scan
-        uses: SonarSource/sonarqube-scan-action@v5
+        uses: SonarSource/sonarqube-scan-action@v6
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         with:
