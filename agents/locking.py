@@ -1,27 +1,21 @@
 """Prevent concurrent NIGHTOPS scheduler runs."""
 
-import fcntl
 from contextlib import contextmanager
 
-from agents.workflow import ROOT
+from agents.platform_compat import exclusive_file_lock
+from integrations.control import ROOT
 
 LOCK_FILE = ROOT / "logs" / "scheduler.lock"
 
 
 @contextmanager
 def scheduler_lock():
-    LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
-
-    with LOCK_FILE.open("a+", encoding="utf-8") as handle:
-        try:
-            fcntl.flock(
-                handle.fileno(),
-                fcntl.LOCK_EX | fcntl.LOCK_NB,
-            )
-        except BlockingIOError as exc:
-            raise RuntimeError("NIGHTOPS scheduler is already running.") from exc
-
-        try:
+    try:
+        with exclusive_file_lock(
+            LOCK_FILE,
+            blocking=False,
+            busy_message="NIGHTOPS scheduler is already running.",
+        ):
             yield
-        finally:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    except BlockingIOError as exc:
+        raise RuntimeError("NIGHTOPS scheduler is already running.") from exc

@@ -9,14 +9,18 @@ SESSION_DEADLINE = None
 
 
 class ExecutionStopped(RuntimeError):
-    """Execution cancelled by the operator."""
+    """Execution cancelled by the operator or runtime guardrail."""
+
+
+class SessionDeadlineReached(ExecutionStopped):
+    """Execution stopped cleanly because the configured session window elapsed."""
 
 
 def checkpoint():
-    if SESSION_DEADLINE is not None and time.monotonic() >= SESSION_DEADLINE:
-        raise ExecutionStopped("Session deadline reached.")
     if STOP_FILE.exists():
         raise ExecutionStopped("Operator stop requested.")
+    if SESSION_DEADLINE is not None and time.monotonic() >= SESSION_DEADLINE:
+        raise SessionDeadlineReached("Session deadline reached.")
 
 
 def interruptible_wait(seconds):

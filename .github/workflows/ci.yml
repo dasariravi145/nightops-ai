@@ -1,0 +1,69 @@
+name: NIGHTOPS AI CI Verification
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-and-package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: Install Omega SDK dependencies (scripts ignored)
+        working-directory: omega_runtime
+        run: npm ci --omit=dev --ignore-scripts
+
+      - name: Validate JavaScript syntax
+        run: |
+          node --check omega_runtime/nightops_workflow.mjs
+          node --check dashboard/app.js
+          node --check dashboard/theme-init.js
+
+      - name: Validate Ruff lint (default and TRY004)
+        run: |
+          python -m ruff check .
+          python -m ruff check --select TRY004 .
+
+      - name: Run offline test suite with coverage
+        run: |
+          python -m pytest -q \
+            --cov=agents --cov=integrations --cov=omega_runtime \
+            --cov=main --cov=run_workflow --cov=run_queue \
+            --cov=run_scheduler --cov=run_dashboard \
+            --cov=run_onboarding --cov=approve_proposal \
+            --cov=export_run_evidence \
+            --cov-report=xml:coverage.xml
+
+      - name: Validate Docker Compose and build container image (no push)
+        run: |
+          docker compose config --quiet
+          docker build -t nightops-ai:ci-verify .

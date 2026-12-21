@@ -1,0 +1,1172 @@
+{
+  "proposals": {
+    "proposals": {
+      "PRP-ENG-0223C176-48E593": {
+        "artifact_file": "<workspace>/logs/change-proposals/PRP-ENG-0223C176-48E593.json",
+        "changed_files": [],
+        "generation_mode": "investigation_only",
+        "manifest_sha256": "6214fc866546b946af41faa13f3624aafbeb6c3b5c4a0b804df0c2ccd2d0278e",
+        "proposal_id": "PRP-ENG-0223C176-48E593",
+        "repo_id": "nightops-ai",
+        "stale": false,
+        "status": "completed_investigation",
+        "task_id": "ENG-0223C176",
+        "updated_at": "2026-12-21T02:35:17.925015+00:00"
+      },
+      "PRP-ENG-1DAA7E83-DB3052": {
+        "artifact_file": "<workspace>/logs/change-proposals/PRP-ENG-1DAA7E83-DB3052.json",
+        "changed_files": [],
+        "generation_mode": "investigation_only",
+        "manifest_sha256": "0d4ef107aa3c17ad92c212431fde3b30a0e3ca4148f28d706fc9589036445f06",
+        "proposal_id": "PRP-ENG-1DAA7E83-DB3052",
+        "repo_id": "nightops-ai",
+        "stale": false,
+        "status": "completed_investigation",
+        "task_id": "ENG-1DAA7E83",
+        "updated_at": "2026-12-21T02:52:00.188572+00:00"
+      },
+      "PRP-ENG-21234368-66F732": {
+        "artifact_file": "<workspace>/logs/change-proposals/PRP-ENG-21234368-66F732.json",
+        "changed_files": [],
+        "generation_mode": "investigation_only",
+        "manifest_sha256": "86e9157373e65f4a58079674e3fabc2c1a0e721c62e58926a5688b9fb084ddd1",
+        "proposal_id": "PRP-ENG-21234368-66F732",
+        "repo_id": "nightops-ai",
+        "stale": false,
+        "status": "completed_investigation",
+        "task_id": "ENG-21234368",
+        "updated_at": "2026-12-21T03:08:38.761408+00:00"
+      },
+      "PRP-ENG-2B644AF4-D0525D": {
+        "artifact_file": "<workspace>/logs/change-proposals/PRP-ENG-2B644AF4-D0525D.json",
+        "changed_files": [],
+        "generation_mode": "investigation_only",
+        "manifest_sha256": "2648b2782313c6c5af7e7e3dfe9bc4435430128fdf007fba6bb87918040f0790",
+        "proposal_id": "PRP-ENG-2B644AF4-D0525D",
+        "repo_id": "nightops-ai",
+        "stale": false,
+        "status": "completed_investigation",
+        "task_id": "ENG-2B644AF4",
+        "updated_at": "2026-12-21T03:25:23.629694+00:00"
+      },
+      "PRP-ENG-323B0B47-70FC1C": {
+        "artifact_file": "<workspace>/logs/change-proposals/PRP-ENG-323B0B47-70FC1C.json",
+        "changed_files": [],
+        "generation_mode": "investigation_only",
+        "manifest_sha256": "1882b210f111ef261b2f2e4d3b48be1d5e8eafe554aba30038bd9bcaa0e4a026",
+        "proposal_id": "PRP-ENG-323B0B47-70FC1C",
+        "repo_id": "nightops-ai",
+        "stale": false,
+        "status": "completed_investigation",
+        "task_id": "ENG-323B0B47",
+        "updated_at": "2026-12-21T03:42:17.582951+00:00"
+      },
+      "PRP-ENG-34752280-12B3BF": {
+        "artifact_file": "<workspace>/logs/change-proposals/PRP-ENG-34752280-12B3BF.json",
+        "changed_files": [],
+        "generation_mode": "investigation_only",
+        "manifest_sha256": "13dbd1df6868683a5abc3cd39d9dc8bbdc0273ee8207235046156464e401a244",
+        "proposal_id": "PRP-ENG-34752280-12B3BF",
+        "repo_id": "nightops-ai",
+        "stale": false,
+        "status": "completed_investigation",
+        "task_id": "ENG-34752280",
+        "updated_at": "2026-12-21T03:58:59.710162+00:00"
+      },
+      "PRP-ENG-3DF77E38-A0B7FF": {
+        "artifact_file": "<workspace>/logs/change-proposals/PRP-ENG-3DF77E38-A0B7FF.json",
+        "changed_files": [],
+        "generation_mode": "investigation_only",
+        "manifest_sha256": "5a1ed9aba430cc07affb2569174d82b3d778680f76c700f743cfc2252d17543c",
+        "proposal_id": "PRP-ENG-3DF77E38-A0B7FF",
+        "repo_id": "nightops-ai",
+        "stale": false,
+        "status": "completed_investigation",
+        "task_id": "ENG-3DF77E38",
+        "updated_at": "2026-12-21T04:15:34.152057+00:00"
+      },
+      "PRP-ENG-44A253A8-582E7C": {
+        "artifact_file": "<workspace>/logs/change-proposals/PRP-ENG-44A253A8-582E7C.json",
+        "changed_files": [],
+        "generation_mode": "investigation_only",
+        "manifest_sha256": "c2f8a9d3576c5a459f86d36573e5e0d73b272b760a12e6ed0d1e29f3fe998088",
+        "proposal_id": "PRP-ENG-44A253A8-582E7C",
+        "repo_id": "nightops-ai",
+        "stale": false,
+        "status": "awaiting_approval",
+        "task_id": "ENG-44A253A8",
+        "updated_at": "2026-12-20T11:12:06.729798+00:00"
+      },
+      "PRP-ENG-530C15B4-DA4268": {
+        "artifact_file": "<workspace>/logs/change-proposals/PRP-ENG-530C15B4-DA4268.json",
+        "changed_files": [],
+        "generation_mode": "investigation_only",
+        "manifest_sha256": "5e6ca9cb2f077aef8fdc1015205553baf794c6177a563dcfb4cf42dae9ceaec0",
+        "proposal_id": "PRP-ENG-530C15B4-DA4268",
+        "repo_id": "nightops-ai",
+        "stale": false,
+        "status": "completed_investigation",
+        "task_id": "ENG-530C15B4",
+        "updated_at": "2026-12-21T04:32:35.069385+00:00"
+      },
+      "PRP-ENG-5C22C50A-2BE538": {
+        "artifact_file": "<workspace>/logs/change-proposals/PRP-ENG-5C22C50A-2BE538.json",
+        "changed_files": [],
+        "generation_mode": "investigation_only",
+        "manifest_sha256": "763e6561d25d30f24b9540098213cbe7aebf4dd81e1ca59b64d54452d589140b",
+        "proposal_id": "PRP-ENG-5C22C50A-2BE538",
+        "repo_id": "nightops-ai",
+        "stale": false,
+        "status": "completed_investigation",
+        "task_id": "ENG-5C22C50A",
+        "updated_at": "2026-12-20T13:29:53.948768+00:00"
+      },
+      "PRP-ENG-5FEAB88D-0F7B74": {
+        "artifact_file": "<workspace>/logs/change-proposals/PRP-ENG-5FEAB88D-0F7B74.json",
+        "changed_files": [],
+        "generation_mode": "investigation_only",
+        "manifest_sha256": "2793f5e4a7eae65395835d3a1daeed0a67e82de31889e650554e63df66a31ca0",
+        "proposal_id": "PRP-ENG-5FEAB88D-0F7B74",
+        "repo_id": "nightops-ai",
+        "stale": false,
+        "status": "completed_investigation",
+        "task_id": "ENG-5FEAB88D",
+        "updated_at": "2026-12-21T04:48:36.964221+00:00"
+      },
+      "PRP-ENG-6A668337-5947F2": {
+        "artifact_file": "<workspace>/logs/change-proposals/PRP-ENG-6A668337-5947F2.json",
+        "changed_files": [],
+        "generation_mode": "investigation_only",
+        "manifest_sha256": "83e215cfa253158b4644d5815a8c5470b7000bda1e9e91df3e664d4c66691e98",
+        "proposal_id": "PRP-ENG-6A668337-5947F2",
+        "repo_id": "nightops-ai",
+        "stale": false,
+        "status": "completed_investigation",
+        "task_id": "ENG-6A668337",
+        "updated_at": "2026-12-21T05:05:17.448613+00:00"
+      },
+      "PRP-ENG-6AAD68E0-1B2DC5": {
+        "artifact_file": "<workspace>/logs/change-proposals/PRP-ENG-6AAD68E0-1B2DC5.json",
+        "changed_files": [],
+        "generation_mode": "investigation_only",
+        "manifest_sha256": "ed3bf86675a1391343591c48f0b022174192866b5ed2f930bd33b1ad7aff0857",
+        "proposal_id": "PRP-ENG-6AAD68E0-1B2DC5",
+        "repo_id": "nightops-ai",
+        "stale": false,
+        "status": "completed_investigation",
+        "task_id": "ENG-6AAD68E0",
+        "updated_at": "2026-12-21T05:21:34.528558+00:00"
+      },
+      "PRP-ENG-6DA65770-8A2509": {
+        "artifact_file": "<workspace>/logs/change-proposals/PRP-ENG-6DA65770-8A2509.json",
+        "changed_files": [],
+        "generation_mode": "investigation_only",
+        "manifest_sha256": "5547c95ed2f36487b7bc8c5abe926fc73ff7eca4a9e0cd329c15769fba3d8cb0",
+        "proposal_id": "PRP-ENG-6DA65770-8A2509",
+        "repo_id": "nightops-ai",
+        "stale": false,
+        "status": "completed_investigation",
+        "task_id": "ENG-6DA65770",
+        "updated_at": "2026-12-21T05:37:31.407872+00:00"
+      },
+      "PRP-ENG-8AEAD41F-2A25ED": {
+        "artifact_file": "<workspace>/logs/change-proposals/PRP-ENG-8AEAD41F-2A25ED.json",
+        "changed_files": [],
+        "generation_mode": "investigation_only",
+        "manifest_sha256": "63e626e786cbcd8c4782a2d7af830b2742d1263286d51beac0e7a1925473fc71",
+        "proposal_id": "PRP-ENG-8AEAD41F-2A25ED",
+        "repo_id": "nightops-ai",
+        "stale": false,
+        "status": "completed_investigation",
+        "task_id": "ENG-8AEAD41F",
+        "updated_at": "2026-12-21T05:54:23.474919+00:00"
+      },
+      "PRP-ENG-9F621475-03911A": {
+        "artifact_file": "<workspace>/logs/change-proposals/PRP-ENG-9F621475-03911A.json",
+        "changed_files": [],
+        "generation_mode": "investigation_only",
+        "manifest_sha256": "cd08a2e6fc670aa6151476d543520a79360c6076c9a87d260c2efdd49573ebe7",
+        "proposal_id": "PRP-ENG-9F621475-03911A",
+        "repo_id": "nightops-ai",
+        "stale": false,
+        "status": "completed_investigation",
+        "task_id": "ENG-9F621475",
+        "updated_at": "2026-12-21T06:10:33.236084+00:00"
+      },
+      "PRP-ENG-A4EF7682-32B4A1": {
+        "artifact_file": "<workspace>/logs/change-proposals/PRP-ENG-A4EF7682-32B4A1.json",
+        "changed_files": [],
+        "generation_mode": "investigation_only",
+        "manifest_sha256": "d4b091c99a23218d8cf962be9241d6d98351d313e90fea63c3658636a683102a",
+        "proposal_id": "PRP-ENG-A4EF7682-32B4A1",
+        "repo_id": "nightops-ai",
+        "stale": false,
+        "status": "completed_investigation",
+        "task_id": "ENG-A4EF7682",
+        "updated_at": "2026-12-21T06:27:09.024401+00:00"
+      },
+      "PRP-ENG-AD1F9D2C-BC6E80": {
+        "artifact_file": "<workspace>/logs/change-proposals/PRP-ENG-AD1F9D2C-BC6E80.json",
+        "changed_files": [],
+        "generation_mode": "investigation_only",
+        "manifest_sha256": "b5b244374ba9f88123609a149f87bac2052d362fa291806a4b443a52e3bcab68",
+        "proposal_id": "PRP-ENG-AD1F9D2C-BC6E80",
+        "repo_id": "nightops-ai",
+        "stale": false,
+        "status": "completed_investigation",
+        "task_id": "ENG-AD1F9D2C",
+        "updated_at": "2026-12-21T06:43:44.760487+00:00"
+      },
+      "PRP-ENG-B50A8D20-E9B61E": {
+        "artifact_file": "<workspace>/logs/change-proposals/PRP-ENG-B50A8D20-E9B61E.json",
+        "changed_files": [],
+        "generation_mode": "investigation_only",
+        "manifest_sha256": "94ed49117c7518acbba2d8c0ca661587a9de755a3588c3dba64df6b1574eac52",
+        "proposal_id": "PRP-ENG-B50A8D20-E9B61E",
+        "repo_id": "nightops-ai",
+        "stale": false,
+        "status": "completed_investigation",
+        "task_id": "ENG-B50A8D20",
+        "updated_at": "2026-12-21T07:00:50.444613+00:00"
+      },
+      "PRP-ENG-B8EC85AE-AD04DA": {
+        "artifact_file": "<workspace>/logs/change-proposals/PRP-ENG-B8EC85AE-AD04DA.json",
+        "changed_files": [],
+        "generation_mode": "investigation_only",
+        "manifest_sha256": "2a5c87078889d80e1832d599be2817d8da5e4fd30725e4e8cd04e22b647c997b",
+        "proposal_id": "PRP-ENG-B8EC85AE-AD04DA",
+        "repo_id": "nightops-ai",
+        "stale": false,
+        "status": "completed_investigation",
+        "task_id": "ENG-B8EC85AE",
+        "updated_at": "2026-12-21T07:16:50.750922+00:00"
+      },
+      "PRP-ENG-BD1B7512-255035": {
+        "artifact_file": "<workspace>/logs/change-proposals/PRP-ENG-BD1B7512-255035.json",
+        "changed_files": [],
+        "generation_mode": "investigation_only",
+        "manifest_sha256": "429d7acc61c3856ec3dbf8d876a80048c6ba8608705123b0be297b23c298794e",
+        "proposal_id": "PRP-ENG-BD1B7512-255035",
+        "repo_id": "nightops-ai",
+        "stale": false,
+        "status": "completed_investigation",
+        "task_id": "ENG-BD1B7512",
+        "updated_at": "2026-12-21T07:33:33.843807+00:00"
+      },
+      "PRP-ENG-C2CBB975-641C9F": {
+        "artifact_file": "<workspace>/logs/change-proposals/PRP-ENG-C2CBB975-641C9F.json",
+        "changed_files": [],
+        "generation_mode": "investigation_only",
+        "manifest_sha256": "3287da07a7c3672e06b632309a838d7d792b0ada5b121dcdfe2d09ffb5378226",
+        "proposal_id": "PRP-ENG-C2CBB975-641C9F",
+        "repo_id": "nightops-ai",
+        "stale": false,
+        "status": "completed_investigation",
+        "task_id": "ENG-C2CBB975",
+        "updated_at": "2026-12-20T12:56:00.027486+00:00"
+      },
+      "PRP-ENG-CA3F1A7F-141491": {
+        "artifact_file": "<workspace>/logs/change-proposals/PRP-ENG-CA3F1A7F-141491.json",
+        "changed_files": [],
+        "generation_mode": "investigation_only",
+        "manifest_sha256": "28992df6a6738e5cc096df5b31b57e446c2cea61e8aa2b6daeba6df3faa96397",
+        "proposal_id": "PRP-ENG-CA3F1A7F-141491",
+        "repo_id": "nightops-ai",
+        "stale": false,
+        "status": "completed_investigation",
+        "task_id": "ENG-CA3F1A7F",
+        "updated_at": "2026-12-21T07:50:18.463188+00:00"
+      },
+      "PRP-ENG-CDB07918-9DC60F": {
+        "artifact_file": "<workspace>/logs/change-proposals/PRP-ENG-CDB07918-9DC60F.json",
+        "changed_files": [],
+        "generation_mode": "investigation_only",
+        "manifest_sha256": "5e33aa43a150a1acc2551556565bf2de7471911ddb0984cdbdd4051133686cc8",
+        "proposal_id": "PRP-ENG-CDB07918-9DC60F",
+        "repo_id": "nightops-ai",
+        "stale": false,
+        "status": "completed_investigation",
+        "task_id": "ENG-CDB07918",
+        "updated_at": "2026-12-21T08:06:59.263932+00:00"
+      },
+      "PRP-ENG-D2238DC9-21C585": {
+        "artifact_file": "<workspace>/logs/change-proposals/PRP-ENG-D2238DC9-21C585.json",
+        "changed_files": [],
+        "generation_mode": "investigation_only",
+        "manifest_sha256": "0847decb420d095fd3ed13a7f8231b0aa59ba91927ef4206ba40446dd655ac74",
+        "proposal_id": "PRP-ENG-D2238DC9-21C585",
+        "repo_id": "nightops-ai",
+        "stale": false,
+        "status": "completed_investigation",
+        "task_id": "ENG-D2238DC9",
+        "updated_at": "2026-12-21T08:23:38.919314+00:00"
+      },
+      "PRP-ENG-E089F09A-90707F": {
+        "artifact_file": "<workspace>/logs/change-proposals/PRP-ENG-E089F09A-90707F.json",
+        "changed_files": [],
+        "generation_mode": "investigation_only",
+        "manifest_sha256": "153358e9d63a8815c576f94c0cf28cdedc12574332f243d31074f9e984163c62",
+        "proposal_id": "PRP-ENG-E089F09A-90707F",
+        "repo_id": "nightops-ai",
+        "stale": false,
+        "status": "completed_investigation",
+        "task_id": "ENG-E089F09A",
+        "updated_at": "2026-12-20T13:05:33.253198+00:00"
+      },
+      "PRP-ENG-E17951B3-2DD043": {
+        "artifact_file": "<workspace>/logs/change-proposals/PRP-ENG-E17951B3-2DD043.json",
+        "changed_files": [],
+        "generation_mode": "investigation_only",
+        "manifest_sha256": "52b2a644dc2f5ada4b26d1deb2dc4b48d064d54b3ebafa8c3f66abc7ad07373a",
+        "proposal_id": "PRP-ENG-E17951B3-2DD043",
+        "repo_id": "nightops-ai",
+        "stale": false,
+        "status": "completed_investigation",
+        "task_id": "ENG-E17951B3",
+        "updated_at": "2026-12-21T02:01:39.194508+00:00"
+      },
+      "PRP-ENG-FF19B0C9-7E7029": {
+        "artifact_file": "<workspace>/logs/change-proposals/PRP-ENG-FF19B0C9-7E7029.json",
+        "changed_files": [],
+        "generation_mode": "investigation_only",
+        "manifest_sha256": "45f5f393ac4929893f748a55b65d17d37aedced2fa1825dbba220acc5f8931c7",
+        "proposal_id": "PRP-ENG-FF19B0C9-7E7029",
+        "repo_id": "nightops-ai",
+        "stale": false,
+        "status": "completed_investigation",
+        "task_id": "ENG-FF19B0C9",
+        "updated_at": "2026-12-21T02:18:40.300834+00:00"
+      }
+    },
+    "schema_version": 1
+  },
+  "recovery_center": {
+    "checkpoint_history": [
+      {
+        "checkpointSequence": 1,
+        "completedNodeIds": [
+          "input"
+        ],
+        "integritySha256": "44b8873d3d3f3863e9e16b5d6c7bd1d4e3fac36a29d13a93af70bd1448470c9c",
+        "nextNodeIds": [
+          "inspect_evidence"
+        ],
+        "phase": "after_superstep",
+        "savedAt": "2026-12-21T03:41:23.737Z",
+        "sessionId": "omega-ENG-323B0B47",
+        "superstep": 0,
+        "workflowId": "nightops-engineering-workflow",
+        "workflowRunId": "workflow_run_7769b8ed-6b48-4aa3-9fc5-8c760a38f650",
+        "workflowVersion": "1.0.0"
+      },
+      {
+        "checkpointSequence": 2,
+        "completedNodeIds": [
+          "input",
+          "inspect_evidence"
+        ],
+        "integritySha256": "7eb9dc51f1f3aee7e5e531d77083541fc55c4751f2778f1b8335b384f629623a",
+        "nextNodeIds": [
+          "investigator_analyze"
+        ],
+        "phase": "after_superstep",
+        "savedAt": "2026-12-21T03:41:31.557Z",
+        "sessionId": "omega-ENG-323B0B47",
+        "superstep": 1,
+        "workflowId": "nightops-engineering-workflow",
+        "workflowRunId": "workflow_run_7769b8ed-6b48-4aa3-9fc5-8c760a38f650",
+        "workflowVersion": "1.0.0"
+      },
+      {
+        "checkpointSequence": 3,
+        "completedNodeIds": [
+          "input",
+          "inspect_evidence",
+          "investigator_analyze"
+        ],
+        "integritySha256": "a4fb66d88f5fa5a2d173715cd28d0294bdecb213aae21eb7fff1bf8589597b5e",
+        "nextNodeIds": [
+          "developer_prepare"
+        ],
+        "phase": "after_superstep",
+        "savedAt": "2026-12-21T03:41:31.695Z",
+        "sessionId": "omega-ENG-323B0B47",
+        "superstep": 2,
+        "workflowId": "nightops-engineering-workflow",
+        "workflowRunId": "workflow_run_7769b8ed-6b48-4aa3-9fc5-8c760a38f650",
+        "workflowVersion": "1.0.0"
+      },
+      {
+        "checkpointSequence": 4,
+        "completedNodeIds": [
+          "input",
+          "inspect_evidence",
+          "investigator_analyze",
+          "developer_prepare"
+        ],
+        "integritySha256": "366bbeb59a93c6726f3668f8a77c8bad3d74be7dba31801ba7949d9197fe7128",
+        "nextNodeIds": [
+          "tirion_worker"
+        ],
+        "phase": "after_superstep",
+        "savedAt": "2026-12-21T03:41:31.717Z",
+        "sessionId": "omega-ENG-323B0B47",
+        "superstep": 3,
+        "workflowId": "nightops-engineering-workflow",
+        "workflowRunId": "workflow_run_7769b8ed-6b48-4aa3-9fc5-8c760a38f650",
+        "workflowVersion": "1.0.0"
+      },
+      {
+        "checkpointSequence": 5,
+        "completedNodeIds": [
+          "input",
+          "inspect_evidence",
+          "investigator_analyze",
+          "developer_prepare",
+          "tirion_worker"
+        ],
+        "integritySha256": "0750aa49cfabe141308cbbabeb286567635caefb65962df01bd3bfd612870e28",
+        "nextNodeIds": [
+          "deterministic_tests"
+        ],
+        "phase": "after_superstep",
+        "savedAt": "2026-12-21T03:41:32.211Z",
+        "sessionId": "omega-ENG-323B0B47",
+        "superstep": 4,
+        "workflowId": "nightops-engineering-workflow",
+        "workflowRunId": "workflow_run_7769b8ed-6b48-4aa3-9fc5-8c760a38f650",
+        "workflowVersion": "1.0.0"
+      },
+      {
+        "checkpointSequence": 6,
+        "completedNodeIds": [
+          "input",
+          "inspect_evidence",
+          "investigator_analyze",
+          "developer_prepare",
+          "tirion_worker",
+          "deterministic_tests"
+        ],
+        "integritySha256": "4833ab0043f86b34995dd805fbe85655b747a64a8b8666143c0d436f9c22ba1c",
+        "nextNodeIds": [
+          "tester_summarize"
+        ],
+        "phase": "after_superstep",
+        "savedAt": "2026-12-21T03:42:15.738Z",
+        "sessionId": "omega-ENG-323B0B47",
+        "superstep": 5,
+        "workflowId": "nightops-engineering-workflow",
+        "workflowRunId": "workflow_run_7769b8ed-6b48-4aa3-9fc5-8c760a38f650",
+        "workflowVersion": "1.0.0"
+      },
+      {
+        "checkpointSequence": 7,
+        "completedNodeIds": [
+          "input",
+          "inspect_evidence",
+          "investigator_analyze",
+          "developer_prepare",
+          "tirion_worker",
+          "deterministic_tests",
+          "tester_summarize"
+        ],
+        "integritySha256": "bf4ea47ce8324742a9ac7bf74861ac88ad016e4c4592f8ab710b8f961b6486fd",
+        "nextNodeIds": [
+          "security_review_gate"
+        ],
+        "phase": "after_superstep",
+        "savedAt": "2026-12-21T03:42:15.776Z",
+        "sessionId": "omega-ENG-323B0B47",
+        "superstep": 6,
+        "workflowId": "nightops-engineering-workflow",
+        "workflowRunId": "workflow_run_7769b8ed-6b48-4aa3-9fc5-8c760a38f650",
+        "workflowVersion": "1.0.0"
+      },
+      {
+        "checkpointSequence": 8,
+        "completedNodeIds": [
+          "input",
+          "inspect_evidence",
+          "investigator_analyze",
+          "developer_prepare",
+          "tirion_worker",
+          "deterministic_tests",
+          "tester_summarize",
+          "security_review_gate"
+        ],
+        "integritySha256": "a08307dd2b9a0d5f3aa4b6a64105a57dc49ea88bd496c9753ef60d6dc2885264",
+        "nextNodeIds": [
+          "reviewer_evaluate"
+        ],
+        "phase": "after_superstep",
+        "savedAt": "2026-12-21T03:42:16.325Z",
+        "sessionId": "omega-ENG-323B0B47",
+        "superstep": 7,
+        "workflowId": "nightops-engineering-workflow",
+        "workflowRunId": "workflow_run_7769b8ed-6b48-4aa3-9fc5-8c760a38f650",
+        "workflowVersion": "1.0.0"
+      },
+      {
+        "checkpointSequence": 9,
+        "completedNodeIds": [
+          "input",
+          "inspect_evidence",
+          "investigator_analyze",
+          "developer_prepare",
+          "tirion_worker",
+          "deterministic_tests",
+          "tester_summarize",
+          "security_review_gate",
+          "reviewer_evaluate"
+        ],
+        "integritySha256": "58c6dac6d46591161f74ce86acb62e0e336387ca9c286712e6b95b5366df3775",
+        "nextNodeIds": [
+          "human_approval"
+        ],
+        "phase": "after_superstep",
+        "savedAt": "2026-12-21T03:42:16.439Z",
+        "sessionId": "omega-ENG-323B0B47",
+        "superstep": 8,
+        "workflowId": "nightops-engineering-workflow",
+        "workflowRunId": "workflow_run_7769b8ed-6b48-4aa3-9fc5-8c760a38f650",
+        "workflowVersion": "1.0.0"
+      },
+      {
+        "checkpointSequence": 10,
+        "completedNodeIds": [
+          "input",
+          "inspect_evidence",
+          "investigator_analyze",
+          "developer_prepare",
+          "tirion_worker",
+          "deterministic_tests",
+          "tester_summarize",
+          "security_review_gate",
+          "reviewer_evaluate"
+        ],
+        "integritySha256": "1a5df727a17eafac0666633b864298617f28096a64cecc4f82c7ceff52701e41",
+        "nextNodeIds": [
+          "human_approval"
+        ],
+        "phase": "waiting",
+        "savedAt": "2026-12-21T03:42:16.533Z",
+        "sessionId": "omega-ENG-323B0B47",
+        "superstep": 9,
+        "workflowId": "nightops-engineering-workflow",
+        "workflowRunId": "workflow_run_7769b8ed-6b48-4aa3-9fc5-8c760a38f650",
+        "workflowVersion": "1.0.0"
+      },
+      {
+        "checkpointSequence": 1,
+        "completedNodeIds": [
+          "input"
+        ],
+        "integritySha256": "0d08b0b0eb340cfaab0d6d759bebcd314b85baa71f758cf7d5daa3580b7c974c",
+        "nextNodeIds": [
+          "inspect_evidence"
+        ],
+        "phase": "after_superstep",
+        "savedAt": "2026-12-21T03:58:16.465Z",
+        "sessionId": "omega-ENG-34752280",
+        "superstep": 0,
+        "workflowId": "nightops-engineering-workflow",
+        "workflowRunId": "workflow_run_ef8a406a-0d4d-4be8-9f31-d543d6997e25",
+        "workflowVersion": "1.0.0"
+      },
+      {
+        "checkpointSequence": 2,
+        "completedNodeIds": [
+          "input",
+          "inspect_evidence"
+        ],
+        "integritySha256": "54b4304427a2259c626b2c8445501ad914e6d55738f73a8517c69e2b95268283",
+        "nextNodeIds": [
+          "investigator_analyze"
+        ],
+        "phase": "after_superstep",
+        "savedAt": "2026-12-21T03:58:21.424Z",
+        "sessionId": "omega-ENG-34752280",
+        "superstep": 1,
+        "workflowId": "nightops-engineering-workflow",
+        "workflowRunId": "workflow_run_ef8a406a-0d4d-4be8-9f31-d543d6997e25",
+        "workflowVersion": "1.0.0"
+      },
+      {
+        "checkpointSequence": 3,
+        "completedNodeIds": [
+          "input",
+          "inspect_evidence",
+          "investigator_analyze"
+        ],
+        "integritySha256": "1d2fafcda08bc734974e1f903a4377114aed73ca7ff461e4cf55d295488ea4ac",
+        "nextNodeIds": [
+          "developer_prepare"
+        ],
+        "phase": "after_superstep",
+        "savedAt": "2026-12-21T03:58:21.526Z",
+        "sessionId": "omega-ENG-34752280",
+        "superstep": 2,
+        "workflowId": "nightops-engineering-workflow",
+        "workflowRunId": "workflow_run_ef8a406a-0d4d-4be8-9f31-d543d6997e25",
+        "workflowVersion": "1.0.0"
+      },
+      {
+        "checkpointSequence": 4,
+        "completedNodeIds": [
+          "input",
+          "inspect_evidence",
+          "investigator_analyze",
+          "developer_prepare"
+        ],
+        "integritySha256": "fa1a54d39ff9a6e7ef290ab608e0124cb41ce39f249157ea292550093062d415",
+        "nextNodeIds": [
+          "tirion_worker"
+        ],
+        "phase": "after_superstep",
+        "savedAt": "2026-12-21T03:58:21.543Z",
+        "sessionId": "omega-ENG-34752280",
+        "superstep": 3,
+        "workflowId": "nightops-engineering-workflow",
+        "workflowRunId": "workflow_run_ef8a406a-0d4d-4be8-9f31-d543d6997e25",
+        "workflowVersion": "1.0.0"
+      },
+      {
+        "checkpointSequence": 5,
+        "completedNodeIds": [
+          "input",
+          "inspect_evidence",
+          "investigator_analyze",
+          "developer_prepare",
+          "tirion_worker"
+        ],
+        "integritySha256": "eaeb7b1cb580f32f0f468d50d452ad010de594dad9c7d0743118cc5a47caf899",
+        "nextNodeIds": [
+          "deterministic_tests"
+        ],
+        "phase": "after_superstep",
+        "savedAt": "2026-12-21T03:58:21.971Z",
+        "sessionId": "omega-ENG-34752280",
+        "superstep": 4,
+        "workflowId": "nightops-engineering-workflow",
+        "workflowRunId": "workflow_run_ef8a406a-0d4d-4be8-9f31-d543d6997e25",
+        "workflowVersion": "1.0.0"
+      },
+      {
+        "checkpointSequence": 6,
+        "completedNodeIds": [
+          "input",
+          "inspect_evidence",
+          "investigator_analyze",
+          "developer_prepare",
+          "tirion_worker",
+          "deterministic_tests"
+        ],
+        "integritySha256": "75aa480fc9b69f6deeb0e6f3af0cec0fd0a5e10cac722806435a862ae303a0bc",
+        "nextNodeIds": [
+          "tester_summarize"
+        ],
+        "phase": "after_superstep",
+        "savedAt": "2026-12-21T03:58:58.299Z",
+        "sessionId": "omega-ENG-34752280",
+        "superstep": 5,
+        "workflowId": "nightops-engineering-workflow",
+        "workflowRunId": "workflow_run_ef8a406a-0d4d-4be8-9f31-d543d6997e25",
+        "workflowVersion": "1.0.0"
+      },
+      {
+        "checkpointSequence": 7,
+        "completedNodeIds": [
+          "input",
+          "inspect_evidence",
+          "investigator_analyze",
+          "developer_prepare",
+          "tirion_worker",
+          "deterministic_tests",
+          "tester_summarize"
+        ],
+        "integritySha256": "f6bde70c7a083ea76a54bcb2e9fa56776b57d83c976ba673f1e5edb8b8066851",
+        "nextNodeIds": [
+          "security_review_gate"
+        ],
+        "phase": "after_superstep",
+        "savedAt": "2026-12-21T03:58:58.337Z",
+        "sessionId": "omega-ENG-34752280",
+        "superstep": 6,
+        "workflowId": "nightops-engineering-workflow",
+        "workflowRunId": "workflow_run_ef8a406a-0d4d-4be8-9f31-d543d6997e25",
+        "workflowVersion": "1.0.0"
+      },
+      {
+        "checkpointSequence": 8,
+        "completedNodeIds": [
+          "input",
+          "inspect_evidence",
+          "investigator_analyze",
+          "developer_prepare",
+          "tirion_worker",
+          "deterministic_tests",
+          "tester_summarize",
+          "security_review_gate"
+        ],
+        "integritySha256": "d5c2be64d1c59c80ae6487320bd6364451bf08fed97605db11139f948a0b3e67",
+        "nextNodeIds": [
+          "reviewer_evaluate"
+        ],
+        "phase": "after_superstep",
+        "savedAt": "2026-12-21T03:58:58.797Z",
+        "sessionId": "omega-ENG-34752280",
+        "superstep": 7,
+        "workflowId": "nightops-engineering-workflow",
+        "workflowRunId": "workflow_run_ef8a406a-0d4d-4be8-9f31-d543d6997e25",
+        "workflowVersion": "1.0.0"
+      },
+      {
+        "checkpointSequence": 9,
+        "completedNodeIds": [
+          "input",
+          "inspect_evidence",
+          "investigator_analyze",
+          "developer_prepare",
+          "tirion_worker",
+          "deterministic_tests",
+          "tester_summarize",
+          "security_review_gate",
+          "reviewer_evaluate"
+        ],
+        "integritySha256": "2df491029e134d17ec852d1da791060a80da7f916cef1b6007991a9ab2c95b49",
+        "nextNodeIds": [
+          "human_approval"
+        ],
+        "phase": "after_superstep",
+        "savedAt": "2026-12-21T03:58:58.845Z",
+        "sessionId": "omega-ENG-34752280",
+        "superstep": 8,
+        "workflowId": "nightops-engineering-workflow",
+        "workflowRunId": "workflow_run_ef8a406a-0d4d-4be8-9f31-d543d6997e25",
+        "workflowVersion": "1.0.0"
+      },
+      {
+        "checkpointSequence": 10,
+        "completedNodeIds": [
+          "input",
+          "inspect_evidence",
+          "investigator_analyze",
+          "developer_prepare",
+          "tirion_worker",
+          "deterministic_tests",
+          "tester_summarize",
+          "security_review_gate",
+          "reviewer_evaluate"
+        ],
+        "integritySha256": "38fc16cca87924b81371b594c51e2f7e03080e1370c2678a039f86f535842be8",
+        "nextNodeIds": [
+          "human_approval"
+        ],
+        "phase": "waiting",
+        "savedAt": "2026-12-21T03:58:58.877Z",
+        "sessionId": "omega-ENG-34752280",
+        "superstep": 9,
+        "workflowId": "nightops-engineering-workflow",
+        "workflowRunId": "workflow_run_ef8a406a-0d4d-4be8-9f31-d543d6997e25",
+        "workflowVersion": "1.0.0"
+      },
+      {
+        "checkpointSequence": 1,
+        "completedNodeIds": [
+          "input"
+        ],
+        "integritySha256": "f1b937aebc5ec601c235a15af9553cc83ff0aecd031697f483be2be92367902b",
+        "nextNodeIds": [
+          "inspect_evidence"
+        ],
+        "phase": "after_superstep",
+        "savedAt": "2026-12-21T04:14:51.272Z",
+        "sessionId": "omega-ENG-3DF77E38",
+        "superstep": 0,
+        "workflowId": "nightops-engineering-workflow",
+        "workflowRunId": "workflow_run_ea24fef9-407c-42fd-8820-6a648fd725bd",
+        "workflowVersion": "1.0.0"
+      },
+      {
+        "checkpointSequence": 2,
+        "completedNodeIds": [
+          "input",
+          "inspect_evidence"
+        ],
+        "integritySha256": "55af083ed8ddc96bd18b9d08a2cdfad36c0a20087db1c1c487fe708da21a27aa",
+        "nextNodeIds": [
+          "investigator_analyze"
+        ],
+        "phase": "after_superstep",
+        "savedAt": "2026-12-21T04:14:55.850Z",
+        "sessionId": "omega-ENG-3DF77E38",
+        "superstep": 1,
+        "workflowId": "nightops-engineering-workflow",
+        "workflowRunId": "workflow_run_ea24fef9-407c-42fd-8820-6a648fd725bd",
+        "workflowVersion": "1.0.0"
+      },
+      {
+        "checkpointSequence": 3,
+        "completedNodeIds": [
+          "input",
+          "inspect_evidence",
+          "investigator_analyze"
+        ],
+        "integritySha256": "854789735ed2a81f12b6c862da8b9a4758fcff48871589a7940cdb1c4adae901",
+        "nextNodeIds": [
+          "developer_prepare"
+        ],
+        "phase": "after_superstep",
+        "savedAt": "2026-12-21T04:14:55.949Z",
+        "sessionId": "omega-ENG-3DF77E38",
+        "superstep": 2,
+        "workflowId": "nightops-engineering-workflow",
+        "workflowRunId": "workflow_run_ea24fef9-407c-42fd-8820-6a648fd725bd",
+        "workflowVersion": "1.0.0"
+      },
+      {
+        "checkpointSequence": 4,
+        "completedNodeIds": [
+          "input",
+          "inspect_evidence",
+          "investigator_analyze",
+          "developer_prepare"
+        ],
+        "integritySha256": "faa0bc6ed40a2787b0f893323eeda87de612604251fcdad3a3f38063b0cf8d6e",
+        "nextNodeIds": [
+          "tirion_worker"
+        ],
+        "phase": "after_superstep",
+        "savedAt": "2026-12-21T04:14:55.966Z",
+        "sessionId": "omega-ENG-3DF77E38",
+        "superstep": 3,
+        "workflowId": "nightops-engineering-workflow",
+        "workflowRunId": "workflow_run_ea24fef9-407c-42fd-8820-6a648fd725bd",
+        "workflowVersion": "1.0.0"
+      },
+      {
+        "checkpointSequence": 5,
+        "completedNodeIds": [
+          "input",
+          "inspect_evidence",
+          "investigator_analyze",
+          "developer_prepare",
+          "tirion_worker"
+        ],
+        "integritySha256": "b1912d090adad9402680e2836656176ba8e81b81445eac6d84cb7feedce08c9d",
+        "nextNodeIds": [
+          "deterministic_tests"
+        ],
+        "phase": "after_superstep",
+        "savedAt": "2026-12-21T04:14:56.414Z",
+        "sessionId": "omega-ENG-3DF77E38",
+        "superstep": 4,
+        "workflowId": "nightops-engineering-workflow",
+        "workflowRunId": "workflow_run_ea24fef9-407c-42fd-8820-6a648fd725bd",
+        "workflowVersion": "1.0.0"
+      },
+      {
+        "checkpointSequence": 6,
+        "completedNodeIds": [
+          "input",
+          "inspect_evidence",
+          "investigator_analyze",
+          "developer_prepare",
+          "tirion_worker",
+          "deterministic_tests"
+        ],
+        "integritySha256": "bc9e684293b57d134bc17bab3d920104711e1e3e00069dc6a043e3bdf154c6db",
+        "nextNodeIds": [
+          "tester_summarize"
+        ],
+        "phase": "after_superstep",
+        "savedAt": "2026-12-21T04:15:32.966Z",
+        "sessionId": "omega-ENG-3DF77E38",
+        "superstep": 5,
+        "workflowId": "nightops-engineering-workflow",
+        "workflowRunId": "workflow_run_ea24fef9-407c-42fd-8820-6a648fd725bd",
+        "workflowVersion": "1.0.0"
+      },
+      {
+        "checkpointSequence": 7,
+        "completedNodeIds": [
+          "input",
+          "inspect_evidence",
+          "investigator_analyze",
+          "developer_prepare",
+          "tirion_worker",
+          "deterministic_tests",
+          "tester_summarize"
+        ],
+        "integritySha256": "ed3e0cd714c977ce72d81205d696519e5f01c5f75e2fde13d2034e920c7873d5",
+        "nextNodeIds": [
+          "security_review_gate"
+        ],
+        "phase": "after_superstep",
+        "savedAt": "2026-12-21T04:15:33.003Z",
+        "sessionId": "omega-ENG-3DF77E38",
+        "superstep": 6,
+        "workflowId": "nightops-engineering-workflow",
+        "workflowRunId": "workflow_run_ea24fef9-407c-42fd-8820-6a648fd725bd",
+        "workflowVersion": "1.0.0"
+      },
+      {
+        "checkpointSequence": 8,
+        "completedNodeIds": [
+          "input",
+          "inspect_evidence",
+          "investigator_analyze",
+          "developer_prepare",
+          "tirion_worker",
+          "deterministic_tests",
+          "tester_summarize",
+          "security_review_gate"
+        ],
+        "integritySha256": "41a3734be2800db14e4ae843b846182d213f662a29154dd04877547341a98b42",
+        "nextNodeIds": [
+          "reviewer_evaluate"
+        ],
+        "phase": "after_superstep",
+        "savedAt": "2026-12-21T04:15:33.452Z",
+        "sessionId": "omega-ENG-3DF77E38",
+        "superstep": 7,
+        "workflowId": "nightops-engineering-workflow",
+        "workflowRunId": "workflow_run_ea24fef9-407c-42fd-8820-6a648fd725bd",
+        "workflowVersion": "1.0.0"
+      },
+      {
+        "checkpointSequence": 9,
+        "completedNodeIds": [
+          "input",
+          "inspect_evidence",
+          "investigator_analyze",
+          "developer_prepare",
+          "tirion_worker",
+          "deterministic_tests",
+          "tester_summarize",
+          "security_review_gate",
+          "reviewer_evaluate"
+        ],
+        "integritySha256": "5f7aa64d5bfe69312a6e945f417e8d5703d38c1f29a6f4ffc1af369ebe13d73e",
+        "nextNodeIds": [
+          "human_approval"
+        ],
+        "phase": "after_superstep",
+        "savedAt": "2026-12-21T04:15:33.489Z",
+        "sessionId": "omega-ENG-3DF77E38",
+        "superstep": 8,
+        "workflowId": "nightops-engineering-workflow",
+        "workflowRunId": "workflow_run_ea24fef9-407c-42fd-8820-6a648fd725bd",
+        "workflowVersion": "1.0.0"
+      },
+      {
+        "checkpointSequence": 10,
+        "completedNodeIds": [
+          "input",
+          "inspect_evidence",
+          "investigator_analyze",
+          "developer_prepare",
+          "tirion_worker",
+          "deterministic_tests",
+          "tester_summarize",
+          "security_review_gate",
+          "reviewer_evaluate"
+        ],
+        "integritySha256": "33007d80e0109fc785b94ea2040a39a81f1158bf809384aa3dca56d76ae5983c",
+        "nextNodeIds": [
+          "human_approval"
+        ],
+        "phase": "waiting",
+        "savedAt": "2026-12-21T04:15:33.520Z",
+        "sessionId": "omega-ENG-3DF77E38",
+        "superstep": 9,
+        "workflowId": "nightops-engineering-workflow",
+        "workflowRunId": "workflow_run_ea24fef9-407c-42fd-8820-6a648fd725bd",
+        "workflowVersion": "1.0.0"
+      }
+    ],
+    "completed_stages": [
+      "repo_inspection",
+      "omega_coordination",
+      "repo_inspection",
+      "repo_inspection",
+      "repo_inspection",
+      "omega_coordination",
+      "repo_inspection",
+      "omega_coordination",
+      "repo_inspection",
+      "omega_coordination",
+      "repo_inspection",
+      "omega_coordination",
+      "repo_inspection",
+      "omega_coordination",
+      "repo_inspection",
+      "omega_coordination",
+      "repo_inspection",
+      "omega_coordination",
+      "repo_inspection",
+      "repo_inspection",
+      "omega_coordination",
+      "repo_inspection",
+      "omega_coordination",
+      "repo_inspection",
+      "omega_coordination",
+      "repo_inspection",
+      "omega_coordination",
+      "repo_inspection",
+      "omega_coordination",
+      "repo_inspection",
+      "omega_coordination",
+      "repo_inspection",
+      "omega_coordination",
+      "repo_inspection",
+      "omega_coordination",
+      "repo_inspection",
+      "omega_coordination",
+      "repo_inspection",
+      "omega_coordination",
+      "repo_inspection",
+      "omega_coordination",
+      "repo_inspection",
+      "omega_coordination",
+      "repo_inspection",
+      "omega_coordination",
+      "repo_inspection",
+      "repo_inspection",
+      "omega_coordination",
+      "repo_inspection",
+      "omega_coordination",
+      "repo_inspection",
+      "omega_coordination",
+      "repo_inspection",
+      "repo_inspection",
+      "omega_coordination",
+      "repo_inspection",
+      "omega_coordination"
+    ],
+    "duplicate_execution_prevented_count": 0,
+    "interrupted_stage": null,
+    "latest_checkpoint": {
+      "checkpoint_sequence": 35,
+      "completed_node_ids": [
+        "input",
+        "inspect_evidence",
+        "investigator_analyze",
+        "developer_prepare",
+        "tirion_worker",
+        "deterministic_tests",
+        "tester_summarize",
+        "security_review_gate",
+        "reviewer_evaluate"
+      ],
+      "file": "ENG-5C22C50A.checkpoint.json",
+      "next_node_ids": [
+        "human_approval"
+      ],
+      "phase": "waiting",
+      "saved_at": "2026-12-20T13:29:53.289Z",
+      "session_id": "omega-ENG-5C22C50A",
+      "superstep": 9,
+      "task_id": "ENG-5C22C50A",
+      "workflow_id": "nightops-engineering-workflow",
+      "workflow_run_id": "workflow_run_552f6c01-1c12-449b-8131-a1275c4f12bc",
+      "workflow_version": "1.0.0"
+    },
+    "observed_interruptions": [
+      {
+        "details": "window=21600s mode=offline",
+        "ended_at": "2026-12-20T09:40:46.949343+00:00",
+        "event_count": 353,
+        "interrupted": true,
+        "line_end": 563,
+        "line_start": 211,
+        "mode": "offline",
+        "session_key": "session-6",
+        "started_at": "2026-12-20T05:02:33.861214+00:00",
+        "status": "interrupted"
+      }
+    ],
+    "operator_review_requirements": [],
+    "preserved_interruption_backup": "~/nightops-backups/unexpected-restart-20261220T094956Z",
+    "recovery_conflicts": [],
+    "recovery_timeline": [],
+    "resume_boundary": {
+      "can_resume": true,
+      "checkpoint_phase": "after_superstep",
+      "checkpoint_sequence": 11,
+      "completed_node_ids": [
+        "repo_inspection",
+        "omega_coordination"
+      ],
+      "next_node_ids": [
+        "sonarqube_findings"
+      ],
+      "next_stage": "sonarqube_findings",
+      "superstep": 2
+    },
+    "safety_note": "Browser controls are read-only. Observed unexpected interruptions are distinguished from verified recovery tests.",
+    "transaction_status": {
+      "corrupt": false,
+      "entries_count": 0,
+      "error": null,
+      "legacy_rollback_present": false,
+      "phase": null,
+      "task_id": null,
+      "tx_journal_present": false
+    },
+    "verification_tiers": {
+      "live_omega_native_recovery": "pending_ubuntu_integration",
+      "mocked_unit_recovery_tests": "verified_unit_recovery_suite",
+      "python_subprocess_recovery": "verified_isolated_subprocess_recovery"
+    }
+  },
+  "session": {
+    "applied_changes": 0,
+    "clock_discrepancy_seconds": 28,
+    "completion_reason": "execution_window_elapsed",
+    "configured_duration_seconds": 23400,
+    "investigations_completed": 24,
+    "last_heartbeat": "2026-12-21T08:29:39.018924+00:00",
+    "measured_active_seconds": 23372,
+    "mode": "offline",
+    "monotonic_elapsed_seconds": 23400,
+    "pending_approvals": 0,
+    "pid": 827,
+    "process_state": "completed",
+    "proposals_created": 0,
+    "qualifies_six_hour_window": true,
+    "recorded_task_keys": [
+      "ENG-E17951B3:1",
+      "ENG-FF19B0C9:1",
+      "ENG-0223C176:1",
+      "ENG-1DAA7E83:1",
+      "ENG-21234368:1",
+      "ENG-2B644AF4:1",
+      "ENG-323B0B47:1",
+      "ENG-34752280:1",
+      "ENG-3DF77E38:1",
+      "ENG-530C15B4:1",
+      "ENG-5FEAB88D:1",
+      "ENG-6A668337:1",
+      "ENG-6AAD68E0:1",
+      "ENG-6DA65770:1",
+      "ENG-8AEAD41F:1",
+      "ENG-9F621475:1",
+      "ENG-A4EF7682:1",
+      "ENG-AD1F9D2C:1",
+      "ENG-B50A8D20:1",
+      "ENG-B8EC85AE:1",
+      "ENG-BD1B7512:1",
+      "ENG-CA3F1A7F:1",
+      "ENG-CDB07918:1",
+      "ENG-D2238DC9:1"
+    ],
+    "session_id": "sess-20261221T020006Z-337ad9",
+    "started_at": "2026-12-21T02:00:06.544101+00:00",
+    "stopped_at": "2026-12-21T08:29:39.018924+00:00",
+    "tasks_attempted": 24,
+    "tasks_completed": 24,
+    "utc_elapsed_seconds": 23372,
+    "verification_failures": 0
+  }
+}

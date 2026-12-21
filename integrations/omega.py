@@ -13,6 +13,8 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def run_omega(prompt: str) -> dict:
     """Execute a bounded, tool-free Omega task."""
+    if os.environ.get("NIGHTSHIFT_OFFLINE_ONLY") == "1":
+        raise PermissionError("Live Omega CLI invocation blocked in offline mode.")
     reserve("omega")
 
     command = [

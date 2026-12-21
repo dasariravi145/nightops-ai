@@ -1,12 +1,23 @@
 """Collect actionable engineering evidence."""
 
+import os
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-import requests
+try:
+    import requests
+except ImportError:  # pragma: no cover - optional in bare stdlib dev environments
+    requests = None
 
 from agents.workflow import ROOT
 from integrations.control import checkpoint
+from integrations.sonar import (
+    SonarAdapter,
+    is_sonar_cloud_host,
+    resolve_sonar_host,
+    resolve_sonar_project_key,
+    resolve_sonar_token,
+)
 
 
 def coverage_gaps():
@@ -49,22 +60,36 @@ def coverage_gaps():
     )
 
 
-def sonar_findings():
+def sonar_findings(
+    *,
+    host_url: str | None = None,
+    project_key: str | None = None,
+    token: str | None = None,
+):
     checkpoint()
+    if requests is None:
+        raise RuntimeError("requests package is required for SonarQube queries.")
 
-    token_path = Path.home() / ".config/nightops-ai/sonar.token"
-    token = token_path.read_text().strip()
+    resolved_host = resolve_sonar_host(host_url)
+    resolved_token = resolve_sonar_token(token)
+    resolved_project = (
+        project_key or os.environ.get("SONAR_PROJECT_KEY") or "nightops-ai"
+    ).strip()
 
-    response = requests.get(
-        "http://localhost:9000/api/issues/search",
-        params={
-            "componentKeys": "nightops-ai",
+    req_kwargs: dict[str, object] = {
+        "params": {
+            "componentKeys": resolved_project,
             "resolved": "false",
             "ps": 100,
         },
-        auth=(token, ""),
-        timeout=15,
-    )
+        "timeout": 15,
+    }
+    if is_sonar_cloud_host(resolved_host):
+        req_kwargs["headers"] = {"Authorization": f"Bearer {resolved_token}"}
+    else:
+        req_kwargs["auth"] = (resolved_token, "")
+
+    response = requests.get(f"{resolved_host}/api/issues/search", **req_kwargs)
     response.raise_for_status()
     checkpoint()
 
@@ -85,8 +110,33 @@ def sonar_findings():
     }
 
 
-def engineering_backlog():
+def engineering_backlog(
+    *,
+    host_url: str | None = None,
+    organization: str | None = None,
+    project_key: str | None = None,
+    token: str | None = None,
+    use_structured_sonar: bool = False,
+):
+    if use_structured_sonar:
+        adapter = SonarAdapter(
+            host_url=host_url,
+            organization=organization,
+            project_key=project_key or resolve_sonar_project_key(),
+        )
+        sonar_data = adapter.fetch_issues(token=token)
+        quality_gate = adapter.fetch_quality_gate(token=token)
+        return {
+            "coverage_gaps": coverage_gaps(),
+            "sonar": sonar_data,
+            "quality_gate": quality_gate,
+        }
+
     return {
         "coverage_gaps": coverage_gaps(),
-        "sonar": sonar_findings(),
+        "sonar": sonar_findings(
+            host_url=host_url,
+            project_key=project_key,
+            token=token,
+        ),
     }

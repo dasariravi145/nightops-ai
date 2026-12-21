@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <script src="./theme-init.js"></script>
+  <title>Overview | NIGHTOPS AI Command Center</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <a href="#main-heading" class="skip-link visually-hidden">Skip to main content</a>
+
+  <div class="app-frame" id="app-frame">
+    <aside class="sidebar no-print" id="app-sidebar" aria-label="Primary sections">
+      <div class="sidebar-head">
+        <div class="brand">
+          <svg class="brand-mark" aria-hidden="true" viewBox="0 0 24 24" fill="none">
+            <rect x="2" y="2" width="20" height="20" rx="5" stroke="currentColor" stroke-width="1.75"/>
+            <path d="M7 15.5L10.5 9L13.5 13.5L17 7.5" stroke="#2DD4BF" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="17" cy="7.5" r="1.5" fill="#34D399"/>
+          </svg>
+          <div class="brand-copy">
+            <p class="brand-name">NIGHTOPS AI</p>
+            <p class="brand-sub" id="repo-context-label">nightops-ai · read-only</p>
+          </div>
+        </div>
+        <button type="button" id="sidebar-collapse-btn" class="icon-btn" aria-expanded="true" aria-label="Collapse sidebar">
+          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M12.5 5L7.5 10L12.5 15" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
+
+      <nav class="sidebar-nav" aria-label="Command Center views">
+        <ul class="nav-list" id="nav-buttons">
+          <li><button type="button" class="nav-btn" data-view="overview" aria-current="page"><span class="nav-label">Overview</span></button></li>
+          <li><button type="button" class="nav-btn" data-view="agents"><span class="nav-label">Agent Network</span></button></li>
+          <li><button type="button" class="nav-btn" data-view="tasks"><span class="nav-label">Engineering Tasks</span></button></li>
+          <li><button type="button" class="nav-btn" data-view="security"><span class="nav-label">SonarQube &amp; Quality</span></button></li>
+          <li><button type="button" class="nav-btn" data-view="recovery"><span class="nav-label">Recovery Center</span></button></li>
+          <li><button type="button" class="nav-btn" data-view="morning-report"><span class="nav-label">Morning Report</span></button></li>
+          <li><button type="button" class="nav-btn" data-view="logs"><span class="nav-label">Activity Explorer</span></button></li>
+          <li><button type="button" class="nav-btn" data-view="budget"><span class="nav-label">AI Budget &amp; Host</span></button></li>
+        </ul>
+      </nav>
+
+      <div class="sidebar-foot">
+        <div class="meta-row">
+          <span class="meta-label">Dashboard API</span>
+          <span id="connection-status-pill" class="badge badge-neutral">Connecting</span>
+        </div>
+        <div class="meta-row">
+          <span class="meta-label">Scheduler</span>
+          <span id="scheduler-status-pill" class="badge badge-neutral">Idle</span>
+        </div>
+        <div class="meta-row">
+          <span class="meta-label">Exec Mode</span>
+          <span id="mode-status-pill" class="badge badge-neutral">Pending</span>
+        </div>
+        <button type="button" id="stop-info-btn" class="btn btn-outline btn-full">
+          <span class="dot" aria-hidden="true"></span>
+          <span id="stop-btn-label">STOP Control</span>
+        </button>
+      </div>
+    </aside>
+
+    <div class="mobile-backdrop" id="mobile-backdrop" hidden></div>
+
+    <div class="workspace-col">
+      <header class="app-header no-print">
+        <div class="header-left">
+          <button type="button" id="mobile-nav-btn" class="icon-btn mobile-only" aria-expanded="false" aria-controls="app-sidebar" aria-label="Open navigation menu">
+            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M3 6H17M3 10H17M3 14H17" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+          </button>
+          <div class="header-titles">
+            <div class="title-line">
+              <h1 id="main-heading" tabindex="-1">Overview</h1>
+              <span id="global-state-pill" class="badge badge-neutral">Loading</span>
+            </div>
+            <p id="view-subtitle" class="subtitle">Read-only engineering telemetry from verified runtime contracts.</p>
+          </div>
+        </div>
+
+        <div class="header-controls">
+          <label class="control-chip">
+            <span class="visually-hidden">Global search</span>
+            <input id="global-search" type="search" placeholder="Search tasks, issues, logs..." aria-label="Global search across views">
+          </label>
+          <label class="control-chip">
+            <span class="chip-label">Session</span>
+            <select id="session-select" aria-label="Select execution session">
+              <option value="all">All recorded</option>
+            </select>
+          </label>
+          <label class="control-chip">
+            <span class="chip-label">Range</span>
+            <select id="time-range-select" aria-label="Select observation time range">
+              <option value="all">All</option>
+              <option value="15m">15m</option>
+              <option value="1h">1h</option>
+              <option value="6h">6h</option>
+              <option value="24h">24h</option>
+            </select>
+          </label>
+          <label class="control-chip">
+            <span class="chip-label">Theme</span>
+            <select id="theme-select" aria-label="Color theme">
+              <option value="dark">Dark</option>
+              <option value="light">Light</option>
+              <option value="system">System</option>
+            </select>
+          </label>
+          <button type="button" id="polling-toggle-btn" class="btn btn-ghost" aria-pressed="true">Auto-Refresh: On</button>
+          <button type="button" id="manual-refresh-btn" class="btn btn-primary">Refresh</button>
+          <span id="last-synced" class="meta-text sync-stamp">Waiting</span>
+        </div>
+      </header>
+
+      <main class="main-shell">
+        <div id="live-status" class="visually-hidden" aria-live="polite"></div>
+        <div id="live-alert" class="alert-banner alert-critical" role="alert" hidden></div>
+        <div id="demo-preview-banner" class="alert-banner alert-warning" hidden>
+          <strong>NON-EVIDENCE DEMONSTRATION PREVIEW:</strong> Opt-in fixture active. Never submit as runtime proof.
+        </div>
+        <div id="empty-evidence-banner" class="alert-banner alert-info" hidden>
+          <strong>No runtime logs present in <code>logs/</code>.</strong> Showing verified zero/unavailable state without fabricated metrics.
+        </div>
+        <div id="global-search-results" class="card search-results-card" hidden></div>
+
+        <section id="view-overview" class="view-panel" aria-labelledby="main-heading">
+          <div class="grid grid-kpi" id="overview-kpis"></div>
+          <div class="grid grid-2-wide">
+            <article class="card" id="overview-chart-card"></article>
+            <article class="card" id="overview-quality-card"></article>
+          </div>
+          <div class="grid grid-2">
+            <article class="card" id="overview-repo-card"></article>
+            <article class="card" id="overview-funnel-card"></article>
+          </div>
+          <div class="grid grid-3">
+            <article class="card" id="overview-session-card"></article>
+            <article class="card" id="overview-tasks-dist-card"></article>
+            <article class="card" id="overview-events-card"></article>
+          </div>
+        </section>
+
+        <section id="view-agents" class="view-panel" hidden>
+          <article class="card">
+            <div class="card-head">
+              <h2>Omega Multi-Agent Workflow Graph</h2>
+              <p class="meta-text">Directed execution graph across orchestrator, investigator, developer, tester, reviewer, and operator gate.</p>
+            </div>
+            <div id="agent-flow-diagram"></div>
+            <div class="pipeline-track" id="agent-pipeline-nodes"></div>
+          </article>
+          <div class="grid grid-2">
+            <article class="card" id="agent-detail-card"></article>
+            <article class="card" id="runtime-layers-card"></article>
+          </div>
+        </section>
+
+        <section id="view-tasks" class="view-panel" hidden>
+          <article class="card">
+            <div class="toolbar">
+              <div class="field-group grow">
+                <label for="task-search">Search tasks</label>
+                <input id="task-search" type="search" placeholder="Task ID, scope, source, blocking reason">
+              </div>
+              <div class="field-group">
+                <label for="task-status-filter">Status</label>
+                <select id="task-status-filter">
+                  <option value="all">All statuses</option>
+                  <option value="queued">Queued</option>
+                  <option value="investigating">Investigating</option>
+                  <option value="implementing">Implementing</option>
+                  <option value="testing">Testing</option>
+                  <option value="reviewing">Reviewing</option>
+                  <option value="awaiting_human_approval">Awaiting approval</option>
+                  <option value="verification_pending">Verification pending</option>
+                  <option value="completed">Completed</option>
+                  <option value="failed">Failed</option>
+                  <option value="blocked">Blocked</option>
+                  <option value="skipped">Skipped</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <label for="task-priority-filter">Risk / Priority</label>
+                <select id="task-priority-filter">
+                  <option value="all">All levels</option>
+                  <option value="low">Low</option>
+                  <option value="medium">Medium</option>
+                  <option value="high">High / blocked</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <span class="field-label">Layout</span>
+                <div class="segmented" role="group" aria-label="Task view mode">
+                  <button type="button" id="tasks-view-table-btn" class="seg-btn" aria-pressed="true">Table</button>
+                  <button type="button" id="tasks-view-board-btn" class="seg-btn" aria-pressed="false">Board</button>
+                </div>
+              </div>
+            </div>
+            <div id="tasks-table-wrap" role="region" aria-labelledby="tasks-caption" class="table-wrapper">
+              <table class="data-table tasks-table">
+                <caption id="tasks-caption">Engineering tasks from queue, Omega workflow state, and local change proposals</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Task ID</th>
+                    <th scope="col">Source</th>
+                    <th scope="col">Risk / Priority</th>
+                    <th scope="col">Agent</th>
+                    <th scope="col">Approved Scope</th>
+                    <th scope="col">Stage</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Approval</th>
+                    <th scope="col">Updated</th>
+                  </tr>
+                </thead>
+                <tbody id="tasks-tbody"></tbody>
+              </table>
+            </div>
+            <div id="tasks-board-wrap" class="kanban-grid" hidden></div>
+          </article>
+        </section>
+
+        <section id="view-security" class="view-panel" hidden>
+          <div class="grid grid-2" id="sonar-env-grid"></div>
+          <div class="grid grid-2" id="sonar-classification-grid"></div>
+          <div class="grid grid-2" id="security-primary-grid"></div>
+          <article class="card" id="discovered-findings-card"></article>
+          <article class="card" id="sonar-issues-card"></article>
+          <article class="card" id="coverage-gaps-card"></article>
+        </section>
+
+        <section id="view-recovery" class="view-panel" hidden>
+          <div class="grid grid-kpi" id="recovery-kpis"></div>
+          <div class="grid grid-2">
+            <article class="card" id="recovery-checkpoint-card"></article>
+            <article class="card" id="recovery-tiers-card"></article>
+          </div>
+          <article class="card" id="recovery-timeline-card"></article>
+        </section>
+
+        <section id="view-morning-report" class="view-panel" hidden>
+          <article class="card">
+            <div class="toolbar no-print">
+              <p class="meta-text" id="report-meta"></p>
+              <div class="button-row">
+                <button type="button" id="copy-report-btn" class="btn btn-outline">Copy Summary</button>
+                <button type="button" id="export-md-btn" class="btn btn-outline">Markdown</button>
+                <button type="button" id="export-json-btn" class="btn btn-outline">JSON</button>
+                <button type="button" id="export-csv-btn" class="btn btn-outline">CSV</button>
+                <button type="button" id="print-report-btn" class="btn btn-primary">Print Report</button>
+              </div>
+            </div>
+            <div id="morning-report-body" class="report-layout"></div>
+          </article>
+        </section>
+
+        <section id="view-logs" class="view-panel" hidden>
+          <article class="card">
+            <div class="toolbar">
+              <div class="field-group grow">
+                <label for="log-search">Search events</label>
+                <input id="log-search" type="search" placeholder="Task ID, event, details">
+              </div>
+              <div class="field-group">
+                <label for="log-agent-filter">Agent</label>
+                <select id="log-agent-filter">
+                  <option value="">All agents</option>
+                  <option value="orchestrator">Orchestrator</option>
+                  <option value="investigator">Investigator</option>
+                  <option value="developer">Developer</option>
+                  <option value="tester">Tester</option>
+                  <option value="reviewer">Reviewer</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <label for="log-severity-filter">Severity</label>
+                <select id="log-severity-filter">
+                  <option value="">All severities</option>
+                  <option value="info">Info</option>
+                  <option value="warning">Warning</option>
+                  <option value="critical">Critical</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <label for="log-task-filter">Task ID</label>
+                <input id="log-task-filter" type="search" placeholder="e.g. DOC-001">
+              </div>
+              <div class="field-group">
+                <label for="log-date-from">From (UTC date)</label>
+                <input id="log-date-from" type="date">
+              </div>
+              <div class="field-group">
+                <span class="field-label">Actions</span>
+                <div class="button-row">
+                  <button type="button" id="export-logs-json-btn" class="btn btn-outline">Export JSON</button>
+                  <button type="button" id="export-logs-csv-btn" class="btn btn-outline">Export CSV</button>
+                </div>
+              </div>
+            </div>
+            <div class="toolbar compact-toolbar">
+              <p id="logs-meta" class="meta-text"></p>
+              <div class="button-row">
+                <button type="button" id="logs-prev-btn" class="btn btn-ghost">Prev</button>
+                <span id="logs-page-info" class="meta-text">Page 1</span>
+                <button type="button" id="logs-next-btn" class="btn btn-ghost">Next</button>
+              </div>
+            </div>
+            <div role="region" aria-labelledby="logs-caption" class="table-wrapper">
+              <table class="data-table logs-table">
+                <caption id="logs-caption">Bounded sanitized audit events (rendered strictly as text)</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Timestamp</th>
+                    <th scope="col">Agent</th>
+                    <th scope="col">Task ID</th>
+                    <th scope="col">Event</th>
+                    <th scope="col">Severity</th>
+                    <th scope="col">Outcome &amp; Inspect</th>
+                  </tr>
+                </thead>
+                <tbody id="logs-tbody"></tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+
+        <section id="view-budget" class="view-panel" hidden>
+          <div class="grid grid-2" id="budget-cards"></div>
+          <div class="grid grid-2">
+            <article class="card" id="budget-details-card"></article>
+            <article class="card" id="host-resources-card"></article>
+          </div>
+        </section>
+      </main>
+
+      <footer class="footer no-print">
+        <p>NIGHTOPS AI Read-Only Command Center · Loopback bound · Zero auto-merge, zero remote push, zero browser-triggered AI calls.</p>
+      </footer>
+    </div>
+  </div>
+
+  <dialog id="stop-dialog" closedby="any" aria-labelledby="stop-dialog-title">
+    <div class="dialog-header">
+      <h1 id="stop-dialog-title">Emergency STOP Operator Control</h1>
+      <button type="button" class="btn btn-ghost" data-close-dialog="stop-dialog">Close</button>
+    </div>
+    <div class="dialog-body" id="stop-dialog-body"></div>
+  </dialog>
+
+  <dialog id="task-dialog" closedby="any" aria-labelledby="task-dialog-title">
+    <div class="dialog-header">
+      <h1 id="task-dialog-title">Engineering Task Details</h1>
+      <button type="button" class="btn btn-ghost" data-close-dialog="task-dialog">Close</button>
+    </div>
+    <div class="dialog-body" id="task-dialog-body"></div>
+  </dialog>
+</body>
+</html>

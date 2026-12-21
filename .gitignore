@@ -21,6 +21,8 @@ htmlcov/
 !.env.example
 *.pem
 *.key
+.omega/
+backups/
 
 # Runtime data
 logs/*
@@ -30,3 +32,7 @@ logs/*
 .scannerwork/
 .sonar/
 coverage.xml
+
+# Node.js / Omega runtime dependencies
+node_modules/
+omega_runtime/node_modules/

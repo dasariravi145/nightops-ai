@@ -18,7 +18,8 @@ def test_scheduler_stop(tmp_path, monkeypatch):
     monkeypatch.setattr(run_scheduler, "run_queue", runner)
     monkeypatch.setattr(run_scheduler, "record_event", Mock())
 
-    run_scheduler.run_session()
+    (tmp_path / "logs").mkdir(exist_ok=True)
+    run_scheduler.run_session(workspace=tmp_path)
 
     runner.assert_not_called()
 

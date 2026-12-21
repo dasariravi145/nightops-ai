@@ -1,0 +1,90 @@
+services:
+  nightops-dashboard:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: nightops-ai:local
+    container_name: nightops-dashboard
+    restart: "no"
+    read_only: true
+    user: "1000:1000"
+    ports:
+      - "127.0.0.1:8765:8765"
+    environment:
+      NIGHTSHIFT_OFFLINE_ONLY: "1"
+      NIGHTOPS_CONTAINER_RUNTIME: "1"
+      SONAR_HOST_URL: "${SONAR_HOST_URL:-http://host.docker.internal:9000}"
+      SONAR_ALLOW_DOCKER_LOCAL: "1"
+      SONAR_PROJECT_KEY: "${SONAR_PROJECT_KEY:-nightops-ai}"
+    volumes:
+      - "${NIGHTOPS_LOGS_DIR:-./logs}:/app/logs:rw"
+      - "${NIGHTOPS_SANDBOX_DIR:-./sandbox}:/app/sandbox:rw"
+      - "./tasks:/app/tasks:ro"
+      - "./specs:/app/specs:ro"
+    tmpfs:
+      - "/tmp:rw,noexec,nosuid,size=128m"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    pids_limit: 128
+    mem_limit: 512m
+    cpus: 1.0
+    stop_signal: SIGTERM
+    stop_grace_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  nightops-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: nightops-ai:local
+    container_name: nightops-worker
+    profiles: ["worker"]
+    restart: "no"
+    read_only: true
+    user: "1000:1000"
+    environment:
+      NIGHTSHIFT_OFFLINE_ONLY: "1"
+      NIGHTOPS_CONTAINER_RUNTIME: "1"
+      SONAR_HOST_URL: "${SONAR_HOST_URL:-http://host.docker.internal:9000}"
+      SONAR_ALLOW_DOCKER_LOCAL: "1"
+      SONAR_PROJECT_KEY: "${SONAR_PROJECT_KEY:-nightops-ai}"
+    volumes:
+      - "${NIGHTOPS_LOGS_DIR:-./logs}:/app/logs:rw"
+      - "${NIGHTOPS_SANDBOX_DIR:-./sandbox}:/app/sandbox:rw"
+      - "./agents:/app/agents:ro"
+      - "./integrations:/app/integrations:ro"
+      - "./tasks:/app/tasks:ro"
+      - "./specs:/app/specs:ro"
+    tmpfs:
+      - "/tmp:rw,nosuid,size=512m"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    pids_limit: 256
+    mem_limit: 1536m
+    cpus: 2.0
+    stop_signal: SIGTERM
+    stop_grace_period: 30s
+    command:
+      - "python"
+      - "run_scheduler.py"
+      - "--duration-seconds"
+      - "180"
+      - "--mode"
+      - "offline"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

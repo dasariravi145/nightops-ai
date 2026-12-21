@@ -1,0 +1,12 @@
+{
+  "artifacts_sha256": {
+    "execution-log.jsonl": "471a6de7749f529ee2b79234b2c272cd67b6d9b41375318f92545c33c5e05639",
+    "execution-summary.md": "93c1f0965c8210484db59a3b84b08c4183877e399cb78ea3071821ffee266dcf",
+    "morning-report.md": "93cca968a2816e8b5e284e3fddce074e3bc184b082cdb3bfc6f898c965ad8c00",
+    "quality-summary.json": "af6fb581d9aac0ad9175a28ef0cfe18627ee144e005f903d2788a00149c1212f",
+    "recovery-evidence.json": "08acad44d2402e64adf2f4ec1a137d7228e2c1d80c09da7e91864de950b0f2ec"
+  },
+  "is_six_hour_completed": true,
+  "schema_version": 1,
+  "session_id": "sess-20261221T020006Z-337ad9"
+}

@@ -1,0 +1,151 @@
+{
+  "cloud_sonar": {
+    "analyzed_at": null,
+    "available": false,
+    "checked_at": "2026-12-21T08:25:21.484465+00:00",
+    "configured": false,
+    "issues": {
+      "items": [],
+      "legacy_counts": {},
+      "mqr_counts": {},
+      "total": 0
+    },
+    "measures": {},
+    "new_measures": {},
+    "note": "Official SonarQube Cloud is not configured yet (requires public GitHub repo, SONAR_HOST_URL=https://sonarcloud.io, and SONAR_ORGANIZATION).",
+    "project_key": "nightops-ai",
+    "quality_gate": {
+      "conditions": [],
+      "source_mode": "cloud",
+      "status": "not_configured"
+    },
+    "source_mode": "cloud",
+    "status": "not_configured"
+  },
+  "local_sonar": {
+    "analyzed_at": "2026-12-21T08:25:21.357913+00:00",
+    "available": true,
+    "checked_at": "2026-12-21T08:25:21.357913+00:00",
+    "configured": true,
+    "issues": {
+      "items": [],
+      "legacy_counts": {
+        "severity": {
+          "BLOCKER": 0,
+          "CRITICAL": 0,
+          "INFO": 0,
+          "MAJOR": 0,
+          "MINOR": 0
+        },
+        "type": {
+          "BUG": 0,
+          "CODE_SMELL": 0,
+          "SECURITY_HOTSPOT": 0,
+          "VULNERABILITY": 0
+        }
+      },
+      "mqr_counts": {
+        "quality": {
+          "MAINTAINABILITY": 0,
+          "RELIABILITY": 0,
+          "SECURITY": 0
+        },
+        "severity": {
+          "BLOCKER": 0,
+          "HIGH": 0,
+          "INFO": 0,
+          "LOW": 0,
+          "MEDIUM": 0
+        }
+      },
+      "total": 0
+    },
+    "measures": {
+      "bugs": "0",
+      "code_smells": "0",
+      "coverage": "81.4",
+      "duplicated_lines_density": "0.0",
+      "ncloc": "15536",
+      "reliability_rating": "1.0",
+      "security_hotspots": "0",
+      "security_rating": "1.0",
+      "sqale_index": "0",
+      "sqale_rating": "1.0",
+      "vulnerabilities": "0"
+    },
+    "new_measures": {
+      "new_coverage": "81.3",
+      "new_duplicated_lines_density": "0.0",
+      "new_violations": "0"
+    },
+    "project_key": "nightops-ai",
+    "quality_gate": {
+      "conditions": [
+        {
+          "actual": "81.3",
+          "comparator": "LT",
+          "metric": "new_coverage",
+          "status": "OK",
+          "threshold": "80"
+        },
+        {
+          "actual": "0.0",
+          "comparator": "GT",
+          "metric": "new_duplicated_lines_density",
+          "status": "OK",
+          "threshold": "3"
+        },
+        {
+          "actual": "0",
+          "comparator": "GT",
+          "metric": "new_violations",
+          "status": "OK",
+          "threshold": "0"
+        }
+      ],
+      "passed": true,
+      "project_key": "nightops-ai",
+      "raw_status": "OK",
+      "source_mode": "local",
+      "status": "passed"
+    },
+    "recovery_hint": null,
+    "source_mode": "local",
+    "status": "passed"
+  },
+  "overview_metrics": {
+    "active_tasks": 0,
+    "blocked_tasks": 0,
+    "cloud_gate_status": "not_configured",
+    "completed_tasks": 27,
+    "coverage_gaps_count": 50,
+    "failed_tasks": 0,
+    "interrupted_tasks": 0,
+    "local_gate_status": "passed",
+    "maintainability_findings_count": 0,
+    "overall_coverage_percent": 88.78,
+    "pending_human_approvals": 4,
+    "pending_tasks": 5,
+    "queue_backlog": 4,
+    "recovery_count": 0,
+    "reliability_findings_count": 0,
+    "security_findings_count": 0,
+    "sonar_new_coverage_percent": "81.3",
+    "telemetry_last_updated": "2026-12-21T08:25:21.491961+00:00",
+    "telemetry_observation_count": 34,
+    "telemetry_provenance": {
+      "captured_at": "2026-12-21T08:25:21.491961+00:00",
+      "freshness_status": "verified_current",
+      "measurement_source": "tester_pytest_ruff_coverage",
+      "repo_commit": "52e53f0cc7c1",
+      "session_id": "sess-20261221T020006Z-337ad9",
+      "source_commit": "52e53f0cc7c1",
+      "test_scope": "agents,integrations,main,run_workflow,run_queue,run_scheduler,run_dashboard,run_onboarding,approve_proposal,omega_runtime"
+    },
+    "tests_failed": 0,
+    "tests_passed": 210,
+    "tests_skipped": 0,
+    "tests_status": "passed",
+    "tests_total": 210
+  }
+}

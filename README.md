@@ -1,97 +1,134 @@
 # NIGHTOPS AI
 
-**An Autonomous Overnight DevOps Engineering Team**
+**Your autonomous, local-first overnight engineering team.**
 
-Built for the NIGHT SHIFT hackathon by WeMakeDevs.
+Built for the WeMakeDevs **NIGHT SHIFT** hackathon.
 
-## Overview
+## Problem Statement
 
-NIGHTOPS AI coordinates bounded autonomous engineering tasks,
-repository investigation, restricted maintenance, regression
-testing, quality verification and crash recovery.
+Software teams accumulate test coverage gaps, lint drift, configuration inconsistencies, and quality gate failures faster than manual reviews catch them. Unattended coding tools without strict security boundaries risk credential exposure, unverified diffs, silent budget overruns, and unrecoverable partial edits on crash. NIGHTOPS AI addresses this with a deterministic, security-first engineering pipeline where AI orchestration and code proposals remain bounded, isolated, verifiable, crash-recoverable, and explicitly gated behind human operator approval.
+
+## Core Capabilities
+
+- **Secure Local Repository Onboarding (`run_onboarding.py`)**: Validates canonical paths, rejects symlinks/junctions/traversal/remote URLs, inspects Git state and `pyproject.toml`, and stores read/write boundaries.
+- **Evidence-Driven Discovery & Prioritization (`agents/discovery.py`)**: Collects real signals from SonarQube issues/gates, `coverage.xml`, Ruff diagnostics, regression corpus results, filesystem checks, checkpoint integrity, manifests, and documentation checks; deduplicates tasks with SHA-256 fingerprints and flags stale tasks when files change.
+- **Multi-Agent Omega Orchestration (`omega_runtime/nightops_workflow.mjs`, `integrations/omega_bridge.py`)**: Coordinates `Orchestrator -> Investigator -> Developer -> Tester -> Reviewer -> Human Gate` using `@future-agi/omega-core`, `@future-agi/omega-sdk`, and `@future-agi/omega-memory` (`1.7.0`).
+- **Restricted Tirion Coding Worker (`integrations/tirion_worker.py`)**: Executes coding tasks inside isolated temporary workspaces with explicit file allowlists, scrubbed environments, bounded model requests, diff capture, and fail-closed cross-platform guards.
+- **Isolated Proposal Verification & Bound CLI Approval (`agents/proposals.py`, `approve_proposal.py`)**: Separates completed read-only investigations from change proposals; validates `.py` patches inside isolated copies (`ast.parse`, `Reviewer`, Ruff, pytest) without mutating target files; requires bound operator CLI approval and `TransactionJournal` commit.
+- **Durable Checkpoints & Crash Recovery (`agents/workflow_state.py`, `agents/tx_journal.py`)**: Survives mid-run termination and resumes from verified checksummed checkpoints without repeating completed stages.
+- **Read-Only Engineering Command Center & Morning Report (`run_dashboard.py`)**: Loopback-bound 8-view UI with telemetry provenance, session accounting, sanitized diff inspection, and Markdown/JSON/CSV/Print exports generated deterministically without AI calls.
+
+## Supported Repository Types
+
+- **Verified**: Local Python Git repositories (`PythonRepositoryAdapter`) using `pytest`, `ruff`, `coverage.xml`, and optional `sonar-project.properties`.
+- Hybrid UI/JS assets inside NIGHTOPS AI (`dashboard/`, `omega_runtime/`) are syntax-checked via `node --check`. Arbitrary third-party non-Python build systems are rejected unless an adapter is registered.
 
 ## Architecture
 
-| Agent | Responsibility |
-|---|---|
-| Orchestrator | Task scheduling and coordination |
-| Investigator | Repository evidence and AI analysis |
-| Developer | Approved and restricted modifications |
-| Tester | Automated tests and regression verification |
-| Reviewer | Change inspection and quality validation |
+```mermaid
+flowchart LR
+  Repo["Authorized Local Git Repo"] --> Onboard["Onboarding & Boundaries"]
+  Onboard --> Discovery["Evidence Discovery & Backlog"]
+  Discovery --> Scheduler["Fair Bounded Scheduler"]
+  Scheduler --> Omega["Omega Runtime (5 Agents + Checkpoints)"]
+  Omega --> Worker["Python Bridge & Isolated Tirion Worker"]
+  Worker --> Verify["Isolated Verification (AST / Ruff / Pytest / Reviewer)"]
+  Verify --> Sonar["SonarQube Quality Gate (Local / Cloud)"]
+  Sonar --> Approval["Bound Operator CLI Approval (approve_proposal.py)"]
+  Approval --> Journal["TransactionJournal Apply & Report (runs / dashboard)"]
+```
 
-## Technology
+## Integrations
 
-- Future AGI Omega: engineering investigation
-- Tirion: engineering reasoning and regression generation
-- SonarQube: static analysis and quality gates
-- Python: orchestration and safety controls
-- Git: version control and reviewable changes
+- **Future AGI Omega SDK (`1.7.0`)**: Runs real workflow graphs (`AgentWorkflowRunner`, `LocalSandbox`, `CommandSubagentRunner`) in offline `echoModel` mode or operator-authorized live gateway mode, writing checksummed checkpoints to `logs/omega-checkpoints/`.
+- **Tirion CLI**: Operates via `IsolatedTirionWorker` with explicit allowlists and diff inspection. Historical Ubuntu invocation usage is preserved alongside Omega (`omega: 12/12`, `tirion: 8/12`). Cross-platform Windows `.exe` process-tree cancellation from WSL fails closed safely.
+- **SonarQube**: Supports local SonarQube Server (`http://localhost:9000` or `http://host.docker.internal:9000` inside Docker with `SONAR_ALLOW_DOCKER_LOCAL=1`) and SonarQube Cloud (`https://sonarcloud.io` via `.github/workflows/sonarcloud.yml`). Local and Cloud results are reported separately and never conflated.
 
-## Safety Controls
+## Local Installation (Ubuntu WSL / Linux Host)
 
-- Restricted workspace access
-- Persistent AI invocation limits
-- No arbitrary AI-generated code execution
-- Human approval for implementation tasks
-- Persistent rollback journal
-- Emergency STOP mechanism
-- Protected credential paths
-- No automatic deployment, push or merge
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev]"
+cd omega_runtime && npm ci --omit=dev --ignore-scripts && cd ..
+```
 
-## Verified Results
+## Configuration
 
-| Verification | Result |
-|---|---|
-| Automated tests | 97 passed |
-| Overall line coverage | 84% |
-| SonarQube Quality Gate | Passed |
-| Omega integration | Live verified |
-| Tirion integration | Live verified |
-| AI-generated regression cases | 7 passed |
-| Filesystem security scenarios | 4 passed |
-| Emergency cancellation | 3.01 seconds |
-| SIGKILL rollback recovery | Passed |
+Copy `.env.example` only outside version control if customizing endpoints or operator-authorized credentials. Default execution keeps `NIGHTSHIFT_OFFLINE_ONLY=1` so zero live AI calls or paid requests occur. Never commit `.env`, API keys, `.omega` credentials, or `logs/`.
 
-## Execution
+## Execution Modes
 
-The development environment uses Python 3.12 on Ubuntu WSL2,
-with Omega, Windows Tirion and a local SonarQube instance.
+### Offline Deterministic Mode (Recommended Default)
+```bash
+python run_onboarding.py --path . --repo-id nightops-ai --json
+python run_scheduler.py --duration-seconds 180 --mode offline
+python run_scheduler.py --duration-seconds 21600 --mode offline
+```
 
-Activate the existing virtual environment:
+### Authorized Live AI Mode
+Live provider calls remain disabled unless `logs/ai-budget-ledger.json` has verified remaining allowance and the operator explicitly authorizes live execution in the host environment (`NIGHTSHIFT_ALLOW_LIVE_AI=1` and `--mode live --authorize-live`).
 
-    source .venv/bin/activate
+## Docker Compose Deployment (Alternative Runtime)
 
-Run automated verification:
+The repository includes a multi-stage `Dockerfile` and hardened `compose.yaml` (`1000:1000` non-root user, `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`, no Docker socket mount, host loopback port `127.0.0.1:8765`, and `restart: "no"`):
 
-    python -m pytest -q
-    python -m ruff check .
+```bash
+docker compose build
+docker compose up -d nightops-dashboard
+NIGHTOPS_LOGS_DIR=/tmp/nightops-docker-logs docker compose --profile worker run --rm nightops-worker
+docker compose down
+```
 
-Run approved documentation tasks:
+Note: Default `docker compose up` starts only the read-only Command Center; it never auto-starts a six-hour scheduler. Do not run a host scheduler and container scheduler concurrently against the same `logs/` directory.
 
-    python run_queue.py
+## Onboarding, Discovery, Proposals & Human Approval
 
-Start the configured six-hour scheduler:
+```bash
+# Onboard repository and run discovery
+python run_onboarding.py --path /home/ravi/nightops-ai --repo-id nightops-ai --json
 
-    python run_scheduler.py
+# Review staged proposals or completed investigations
+python approve_proposal.py --list
+python approve_proposal.py --show <PROPOSAL_ID>
 
-Request an emergency stop from another terminal:
+# Approve or reject via bound operator CLI (blocked inside worker contexts)
+python approve_proposal.py --proposal-id <PROPOSAL_ID> --decision approve --actor "<operator>"
+```
 
-    touch logs/STOP
+## Crash Recovery & Emergency STOP
 
-Runtime credentials must be configured outside the repository.
+- **Emergency STOP**: `touch logs/STOP` (or `New-Item logs\STOP -ItemType File` on Windows PowerShell). Schedulers and workers halt cleanly before side effects.
+- **Recovery**: `logs/tx-journal.json` restores interrupted multi-file edits; `logs/omega-checkpoints/*.checkpoint.json` validates integrity SHA-256 hashes and skips verified completed stages upon resume.
+- **Isolated Omega Crash Recovery Demo**:
+  ```bash
+  python -c "from pathlib import Path; from tempfile import TemporaryDirectory; from agents.omega_recovery_demo import run_native_omega_pull_the_plug_demo; print(run_native_omega_pull_the_plug_demo(Path('/tmp/omega-ptp-demo')))"
+  ```
 
-## Current Limitations
+## Command Center Dashboard & Morning Reports
 
-- Provider availability depends on free-tier quotas.
-- AI invocation limits are not provider-side spending limits.
-- Autonomous code modifications are deliberately restricted.
-- Two documentation tasks failed during initial live execution.
-- Generated reports require human review.
-- Six-hour unattended execution has not yet been completed.
-- Crash recovery was demonstrated using explicit journal recovery.
-- Windows-native process termination has not been fully verified.
+```bash
+python run_dashboard.py --host 127.0.0.1 --port 8765
+```
+
+- Views: **Overview**, **Agent Network**, **Engineering Tasks**, **SonarQube & Quality**, **Recovery Center**, **Morning Report**, **Activity Explorer**, and **AI Budget & Host**.
+- Exports sanitized Morning Reports (Markdown, JSON, CSV, Print HTML) without making AI calls.
+- Export one verified session for submission via `python export_run_evidence.py --session-id <ID> --out-dir runs/final-run` (see `runs/README.md`).
+
+## Security Boundaries & Known Limitations
+
+- See [`SECURITY.md`](SECURITY.md) for threat model details and [`RUNBOOK.md`](RUNBOOK.md) for full operator procedures.
+- Executing repository `pytest` runs code inside target tests; do **not** run untrusted third-party repositories with executable verification on a sensitive host.
+- Same-user OS environment variables (`NIGHTSHIFT_ALLOW_LIVE_AI`) are guardrails, not multi-user authentication.
+- Provider free-tier quotas are governed externally; application counters (`omega: 12/12`, `tirion: 8/12`) are not provider billing guarantees.
+- Windows `tirion.exe` cancellation from WSL fails closed; six-hour unattended completion and official SonarQube Cloud main-branch verification remain pending separate execution/publication.
+
+## Resource Requirements & Troubleshooting
+
+- Python 3.12+, Node.js `>=22.18.0`, ~1.5 GB RAM during isolated pytest + Omega worker runs.
+- If dashboard binds `127.0.0.1:8765` in WSL and fails to connect, verify no older `run_dashboard.py` process holds port `8765`.
+- If SonarQube shows `unavailable` or `blocked`, verify `nightops-sonarqube` is running (`docker ps`) and host URL matches (`http://localhost:9000` on host, `http://host.docker.internal:9000` in Docker).
 
 ## License
 
-MIT
+[MIT](LICENSE)

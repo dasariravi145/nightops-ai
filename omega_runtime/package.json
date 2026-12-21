@@ -1,0 +1,20 @@
+{
+  "name": "nightops-omega-runtime",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Official Future AGI Omega ESM workflow bridge for NIGHTOPS AI",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "check": "node --check nightops_workflow.mjs",
+    "inspect": "node nightops_workflow.mjs --inspect",
+    "dry-run": "node nightops_workflow.mjs --mode dry-run --task-id SMOKE-001 --description \"Inspect repository health\""
+  },
+  "dependencies": {
+    "@future-agi/omega-core": "1.7.0",
+    "@future-agi/omega-memory": "1.7.0",
+    "@future-agi/omega-sdk": "1.7.0"
+  }
+}

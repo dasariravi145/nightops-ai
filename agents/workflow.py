@@ -3,7 +3,11 @@
 import subprocess
 from pathlib import Path
 
-from requests.exceptions import RequestException
+try:
+    from requests.exceptions import RequestException
+except ImportError:  # pragma: no cover - optional in bare stdlib dev environments
+    class RequestException(OSError):
+        """Fallback exception type when requests is not installed."""
 
 from agents.audit import record_event
 from agents.investigator import Investigator
@@ -122,3 +126,26 @@ class Workflow:
 
         report["status"] = task.status
         return report
+
+    def coordinate_with_omega(
+        self,
+        task: Task,
+        *,
+        approved_files: tuple[str, ...] = (),
+        mode: str = "dry-run",
+    ) -> dict:
+        """Delegate workflow coordination to the Omega runtime bridge with persistent state."""
+        from integrations.omega_bridge import run_omega_coordinated_workflow
+
+        self.orchestrator.validate_task(task)
+        self.checkpoint()
+        self.stage(task, "investigating")
+        result = run_omega_coordinated_workflow(
+            task.task_id,
+            task.description,
+            approved_files=approved_files,
+            mode=mode,
+        )
+        if result["omega_output"].get("status") == "waiting":
+            self.orchestrator.transition_and_record(task, "awaiting_approval")
+        return result

@@ -2,12 +2,22 @@
 
 from dataclasses import dataclass
 
+from agents.contracts import AgentHandoffContract, ApprovedScope, HandoffEvidence
+
 AGENTS = {
     "orchestrator",
     "investigator",
     "developer",
     "tester",
     "reviewer",
+}
+
+AGENT_RESPONSIBILITIES = {
+    "orchestrator": "Coordinate workflow, scheduling, handoffs, state, and morning report.",
+    "investigator": "Consume repo and SonarQube evidence and identify actionable issues.",
+    "developer": "Prepare restricted engineering tasks for the Tirion coding worker.",
+    "tester": "Invoke deterministic pytest, ruff, and security regression checks.",
+    "reviewer": "Evaluate security, test outcomes, quality gates, and approval requirements.",
 }
 
 STATUSES = {
@@ -106,3 +116,44 @@ class Orchestrator:
             details=result["file"],
         )
         return result
+
+    def create_handoff_contract(
+        self,
+        task: Task,
+        *,
+        session_id: str,
+        from_agent: str,
+        to_agent: str,
+        stage: str,
+        workspace: str,
+        allowed_files: tuple[str, ...] = (),
+        allowed_operations: tuple[str, ...] = ("read", "analyze"),
+        evidence: tuple[HandoffEvidence, ...] = (),
+        model_suggestions: tuple[str, ...] = (),
+        trusted_decision: dict | None = None,
+    ) -> AgentHandoffContract:
+        """Build and strictly validate a structured handoff contract between agents."""
+        self.validate_task(task)
+        contract = AgentHandoffContract(
+            contract_id=f"{task.task_id}-{stage}",
+            task_id=task.task_id,
+            session_id=session_id,
+            from_agent=from_agent,
+            to_agent=to_agent,
+            stage=stage,
+            idempotency_key=f"{task.task_id}:{session_id}:{stage}:v1",
+            approved_scope=ApprovedScope(
+                workspace=workspace,
+                allowed_files=allowed_files,
+                allowed_operations=allowed_operations,
+                requires_human_approval=True,
+                approved_by_human=False,
+            ),
+            evidence=evidence,
+            status="pending",
+            model_suggestions=model_suggestions,
+            trusted_decision=trusted_decision
+            or {"trust_level": "trusted_runtime", "requires_human_approval": True},
+        )
+        contract.validate()
+        return contract
