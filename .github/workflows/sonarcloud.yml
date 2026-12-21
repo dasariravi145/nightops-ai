@@ -58,8 +58,11 @@ jobs:
       - name: Prepare Cloud scanner configuration
         run: |
           sed -i '/^[[:space:]]*sonar\.host\.url[[:space:]]*=/d' sonar-project.properties
-          unset SONAR_HOST_URL
-          echo 'SONAR_HOST_URL=' >> "$GITHUB_ENV"
+          if grep -q '^[[:space:]]*sonar\.host\.url[[:space:]]*=' sonar-project.properties; then
+            echo "ERROR: Conflicting host property remains"
+            exit 1
+          fi
+          echo "PASS: Local host property removed for Cloud scan"
 
       - name: Official SonarQube Cloud Scan
         uses: SonarSource/sonarqube-scan-action@v6
