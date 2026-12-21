@@ -183,6 +183,11 @@ def update_session_heartbeat(
     applied_changes_delta: int = 0,
     monotonic_elapsed_seconds: int | None = None,
     record_task_key: str | None = None,
+    current_task_id: str | None = None,
+    current_stage: str | None = None,
+    current_agent: str | None = None,
+    current_operation: str | None = None,
+    worker_pid: int | None = None,
 ) -> dict[str, Any] | None:
     """Update active session heartbeat, monotonic/UTC timing, and deduplicated counters."""
     sessions_file, lock_file = _sessions_paths(workspace)
@@ -200,6 +205,16 @@ def update_session_heartbeat(
         start_dt = _parse_iso(target.get("started_at")) or now_dt
         target["last_heartbeat"] = now_iso
         target.update(_compute_timing_fields(start_dt, now_dt, monotonic_elapsed_seconds))
+        if current_task_id is not None:
+            target["current_task_id"] = current_task_id
+        if current_stage is not None:
+            target["current_stage"] = current_stage
+        if current_agent is not None:
+            target["current_agent"] = current_agent
+        if current_operation is not None:
+            target["current_operation"] = current_operation
+        if worker_pid is not None:
+            target["worker_pid"] = worker_pid
 
         recorded_keys = list(target.get("recorded_task_keys") or [])
         apply_counters = True
@@ -259,6 +274,9 @@ def finish_session_record(
         target.update(timing)
         target["completion_reason"] = completion_reason
         target["process_state"] = p_state
+        target["current_stage"] = None
+        target["current_agent"] = None
+        target["current_operation"] = completion_reason
         target["qualifies_six_hour_window"] = bool(
             completion_reason == "execution_window_elapsed"
             and timing["measured_active_seconds"] >= 21600

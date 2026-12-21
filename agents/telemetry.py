@@ -77,7 +77,7 @@ def _empty_telemetry(*, exists: bool = False, corrupt: bool = False, error: str 
             "analyzed_at": None,
             "note": (
                 "Official SonarQube Cloud main-branch verification requires a public repository, "
-                "SONAR_HOST_URL=https://sonarcloud.io, and SONAR_ORGANIZATION."
+                "SONAR_HOST_URL=https://sonarqube.us (or https://sonarcloud.io), and SONAR_ORGANIZATION."
             ),
         },
         "host_resources": {"available": False, "source": "stdlib_readonly"},
@@ -489,7 +489,7 @@ def probe_sonarqube_telemetry(
             "new_measures": {},
             "note": (
                 "Official SonarQube Cloud is not configured yet (requires public GitHub repo, "
-                "SONAR_HOST_URL=https://sonarcloud.io, and SONAR_ORGANIZATION)."
+                "SONAR_HOST_URL=https://sonarqube.us or https://sonarcloud.io, and SONAR_ORGANIZATION)."
             ),
         }
 
@@ -705,6 +705,16 @@ def update_scheduler_telemetry_state(
     _save_telemetry_atomic(ws, base)
 
 
+def _extract_detail_token(details: str, prefix: str) -> str | None:
+    """Extract space-delimited key=value token from details string in linear time."""
+    for token in details.split():
+        if token.startswith(prefix):
+            val = token[len(prefix) :].strip()
+            if val:
+                return val
+    return None
+
+
 def summarize_historical_sessions(workspace: Path) -> list[dict[str, Any]]:
     """Derive truthful historical and current session intervals from events.jsonl."""
     log_path = workspace.resolve() / "logs" / "events.jsonl"
@@ -735,13 +745,20 @@ def summarize_historical_sessions(workspace: Path) -> list[dict[str, Any]]:
                         active["status"] = "interrupted"
                         active["interrupted"] = True
                         sessions.append(active)
+                    raw_sid = ev.get("session_id") or _extract_detail_token(details, "session_id=")
+                    win_token = _extract_detail_token(details, "window=")
+                    cfg_secs: int | None = None
+                    if win_token and win_token.endswith("s") and win_token[:-1].isdigit():
+                        cfg_secs = int(win_token[:-1])
                     active = {
                         "session_key": f"session-{len(sessions) + 1}",
+                        "session_id": str(raw_sid) if raw_sid else None,
                         "started_at": ts,
                         "ended_at": ts,
                         "event_count": 1,
                         "details": details[:120],
                         "mode": "offline" if "mode=offline" in details else "live_or_legacy",
+                        "configured_duration_seconds": cfg_secs,
                         "status": "interrupted_or_active",
                         "interrupted": False,
                         "line_start": idx,

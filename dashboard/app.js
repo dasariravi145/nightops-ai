@@ -12,12 +12,12 @@ const VIEWS = {
 };
 
 const STATE_TONE = {
-  not_started: "neutral", not_configured: "neutral", unavailable: "neutral", skipped: "neutral", idle: "neutral",
-  running: "accent", queued: "accent", info: "accent", passed: "success", ok: "success", completed: "success", applied: "success",
-  completed_investigation: "success", review_passed: "success",
-  waiting: "warning", recovery_required: "warning", degraded_deterministic: "warning", verification_pending: "warning",
-  awaiting_human_approval: "warning", awaiting_approval: "warning", rolled_back: "warning", warning: "warning", stale: "warning",
-  failed: "critical", cancelled: "critical", error: "critical", blocked: "critical", verification_failed: "critical", critical: "critical",
+  not_started: "neutral", not_configured: "neutral", unavailable: "neutral", skipped: "neutral", skipped_offline: "neutral", skipped_live_tirion: "neutral", idle: "neutral", ready: "neutral",
+  running: "accent", queued: "accent", info: "accent", checkpoint_saved: "accent", restarting: "accent", resuming: "accent", in_progress: "accent",
+  passed: "success", ok: "success", completed: "success", applied: "success", verified: "success", completed_investigation: "success", review_passed: "success", verified_offline_omega_sdk: "success",
+  waiting: "warning", recovery_required: "warning", degraded_deterministic: "warning", verification_pending: "warning", pending_ubuntu_integration: "warning",
+  awaiting_human_approval: "warning", awaiting_approval: "warning", rolled_back: "warning", warning: "warning", stale: "warning", interrupted: "warning",
+  failed: "critical", cancelled: "critical", error: "critical", blocked: "critical", verification_failed: "critical", failed_verification: "critical", corrupt_recovery_telemetry: "critical", critical: "critical",
 };
 
 const HUMAN_LABELS = {
@@ -30,6 +30,16 @@ const HUMAN_LABELS = {
   awaiting_approval: "Waiting Review",
   completed_investigation: "Investigation Done",
   review_passed: "Security Gate Passed",
+  skipped_live_tirion: "Skipped (Offline Mode)",
+  skipped_offline: "Skipped (Offline Mode)",
+  checkpoint_saved: "Checkpoint Saved",
+  interrupted: "Interrupted",
+  restarting: "Restarting",
+  resuming: "Resuming",
+  verified: "Verified",
+  in_progress: "In Progress",
+  failed_verification: "Verification Failed",
+  corrupt_recovery_telemetry: "Corrupt Recovery Telemetry",
   verified_isolated_subprocess_recovery: "Subprocess Kill Recovery (Verified)",
   verified_unit_recovery_suite: "Unit Recovery Suite (Verified)",
   verified_offline_omega_sdk: "Native Omega SDK Resume (Verified)",
@@ -69,7 +79,9 @@ const state = {
   activeView: "overview", selectedAgentId: "orchestrator", chartMetric: "coverage_percent",
   tasksLayout: "table", selectedSessionKey: "all", timeRange: "all", logsPage: 0,
   expandedLogKeys: new Set(), sonarEnvTab: "local", sonarIssueSearch: "", sonarSeverityFilter: "all",
-  snapshot: null, activityPayload: null, autoRefresh: true, pollTimer: null, inFlight: null,
+  snapshot: null, selectedSessionReport: null, selectedReportSessionKey: "all",
+  activityPayload: null, autoRefresh: true, pollTimer: null, inFlight: null, reportInFlight: null, activityInFlight: null,
+  lastPollIntervalMs: 15000, pollFailures: 0,
   previewQuery: new URLSearchParams(window.location.search).get("preview") === "demo" ? "?preview=demo" : "",
 };
 
@@ -114,10 +126,35 @@ function formatDuration(seconds) {
   return h > 0 ? `${h}h ${m}m ${rem}s` : m > 0 ? `${m}m ${rem}s` : `${rem}s`;
 }
 
-function formatShortTime(ts) {
+function formatUtcTimestamp(ts) {
   if (!ts) return "—";
   const d = new Date(ts);
-  return Number.isNaN(d.getTime()) ? String(ts) : `${d.toISOString().slice(11, 19)}Z`;
+  if (Number.isNaN(d.getTime())) return String(ts);
+  return `${d.toISOString().slice(0, 19).replace("T", " ")} UTC`;
+}
+
+function formatIstTimestamp(ts) {
+  if (!ts) return "—";
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return String(ts);
+  const ist = new Date(d.getTime() + 19800000);
+  return `${ist.toISOString().slice(0, 19).replace("T", " ")} IST`;
+}
+
+function formatShortTime(ts) {
+  return formatIstTimestamp(ts);
+}
+
+function formatDualTimeText(ts) {
+  if (!ts) return "Unavailable";
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return String(ts);
+  return `${formatIstTimestamp(ts)} (${d.toISOString().slice(11, 19)}Z)`;
+}
+
+function dualTimeNode(ts) {
+  if (!ts) return el("span", { class: "mono", text: "Unavailable" });
+  return el("span", { class: "mono", title: formatUtcTimestamp(ts), text: formatIstTimestamp(ts) });
 }
 
 function kvList(pairs) {
@@ -185,6 +222,7 @@ function switchView(viewKey, { updateHash = true } = {}) {
   window.scrollTo({ top: 0, behavior: "auto" });
   setMobileNavOpen(false);
   announce(`${meta.title} view loaded.`);
+  if (viewKey === "logs") void refreshActivity();
 }
 
 function filterBySessionAndRange(items, timestampField = "timestamp") {
@@ -217,18 +255,38 @@ function populateSessionSelector(snap) {
   clearNode(sel);
   sel.append(el("option", { value: "all", text: `All recorded (${catalog.length || 1})` }));
   for (const s of catalog.slice().reverse()) {
-    sel.append(el("option", { value: s.session_key, text: `${s.session_key} · ${formatShortTime(s.started_at)} (${s.interrupted ? "interrupted" : s.mode})` }));
+    const sidHint = s.session_id ? ` · ${s.session_id}` : "";
+    sel.append(el("option", { value: s.session_key, title: s.session_id || s.session_key, text: `${s.session_key} · ${formatShortTime(s.started_at)} (${s.interrupted ? "interrupted" : s.mode})${sidHint}` }));
   }
   sel.value = Array.from(sel.options).some((o) => o.value === cur) ? cur : "all";
   state.selectedSessionKey = sel.value;
 }
 
+function activeMorningReport() {
+  if (state.selectedSessionKey === "all") return state.snapshot?.morning_report || null;
+  if (state.selectedReportSessionKey === state.selectedSessionKey && state.selectedSessionReport) {
+    return state.selectedSessionReport;
+  }
+  const snapReport = state.snapshot?.morning_report;
+  if (snapReport && (snapReport.selected_session_key === state.selectedSessionKey || snapReport.session_overview?.session_id === state.selectedSessionKey)) {
+    return snapReport;
+  }
+  return null;
+}
+
 function renderAll(snap) {
   state.snapshot = snap;
   populateSessionSelector(snap);
+  if (state.selectedSessionKey === "all") {
+    state.selectedSessionReport = snap.morning_report || null;
+    state.selectedReportSessionKey = "all";
+  } else if (snap.morning_report && (snap.morning_report.selected_session_key === state.selectedSessionKey || snap.morning_report.session_overview?.session_id === state.selectedSessionKey)) {
+    state.selectedSessionReport = snap.morning_report;
+    state.selectedReportSessionKey = state.selectedSessionKey;
+  }
   replaceBadge("global-state-pill", snap.overall_state);
   replaceBadge("connection-status-pill", "connected", "success");
-  const schedRun = Boolean(snap.session?.scheduler_running);
+  const schedRun = Boolean(snap.session?.scheduler_running || snap.session?.worker_running);
   replaceBadge("scheduler-status-pill", schedRun ? "running" : (snap.session?.process_state || "idle"), schedRun ? "accent" : "neutral");
   replaceBadge("mode-status-pill", snap.ai_budget?.operating_mode || "not_initialized");
 
@@ -240,10 +298,13 @@ function renderAll(snap) {
   document.querySelector("#stop-info-btn .dot").classList.toggle("dot-critical", stopActive);
   document.getElementById("demo-preview-banner").hidden = !snap.is_demo_preview;
   document.getElementById("empty-evidence-banner").hidden = snap.runtime_evidence_available || snap.is_demo_preview;
-  document.getElementById("last-synced").textContent = `Synced ${snap.generated_at ? formatShortTime(snap.generated_at) : "now"}`;
+  const syncStampEl = document.getElementById("last-synced");
+  const syncLabel = snap.generated_at ? formatIstTimestamp(snap.generated_at) : "now";
+  syncStampEl.textContent = `Synced ${syncLabel} (${Math.round(state.lastPollIntervalMs / 1000)}s)`;
+  syncStampEl.title = snap.generated_at ? formatUtcTimestamp(snap.generated_at) : "";
 
   renderOverview(snap); renderAgents(snap); renderTasks(snap);
-  renderSecurity(snap); renderRecovery(snap); renderMorningReport(snap.morning_report);
+  renderSecurity(snap); renderRecovery(snap); renderMorningReport(activeMorningReport());
   renderBudget(snap.ai_budget);
   renderLogs(state.activityPayload || { events: snap.recent_activity || [], truncated: false, corrupt_lines_skipped: 0 });
   if ((document.getElementById("global-search").value || "").trim()) renderGlobalSearch();
@@ -373,12 +434,16 @@ function renderOverview(snap) {
 
   const sessionCard = document.getElementById("overview-session-card");
   clearNode(sessionCard);
-  sessionCard.append(el("h2", { text: "Session & Metric Provenance" }), kvList([
+  sessionCard.append(el("h2", { text: "Session & Live Execution State" }), kvList([
     ["Session ID", el("span", { class: "mono", text: s.session_id || "Not started" })],
+    ["Active Task / Agent", `${s.current_task_id || "Idle"} · ${s.current_agent || "none"}`],
+    ["Execution Mode", s.execution_mode || snap.ai_budget?.operating_mode || "offline_deterministic"],
+    ["Current Operation", s.current_operation || humanLabel(s.process_state || "idle")],
+    ["Started", dualTimeNode(s.started_at)],
+    ["Last Heartbeat", dualTimeNode(s.last_heartbeat || s.updated_at)],
     ["Latest Run Duration", `${formatDuration(s.elapsed_seconds)} (${humanLabel(s.completion_reason || "recorded")})`],
     ["All Recorded Runs", `${formatDuration(s.aggregate_elapsed_seconds ?? s.elapsed_seconds)} across ${s.session_count ?? 1} session(s)`],
     ["Telemetry Commit", `${prov.source_commit || "Unavailable"} (${prov.freshness_status || "unknown"})`],
-    ["Measurement Source", prov.measurement_source || "telemetry_store"],
   ]));
 
   const taskDistCard = document.getElementById("overview-tasks-dist-card");
@@ -439,15 +504,26 @@ function renderAgents(snap) {
       el("p", { class: "meta-text", text: selected.responsibility }),
       kvList([
         ["Runtime Owner", selected.runtime], ["Current State", badgeFor(selected.status)],
+        ["Current Stage", humanLabel(selected.current_stage || "idle")],
+        ["Worker PID", selected.worker_pid ? String(selected.worker_pid) : "Unavailable"],
         ["Execution Mode", selected.execution_mode || "offline_deterministic"], ["Assigned Task", selected.sanitized_task || "None"],
         ["Workflow Run ID", el("span", { class: "mono", text: selected.workflow_run_id || "Unavailable" })],
-        ["Checkpoint Sequence", String(selected.checkpoint_sequence ?? 0)], ["Stage Duration", formatDuration(selected.stage_duration_seconds)],
-        ["Last Activity", selected.last_activity || "Unavailable"],
-        ["Latest Outcome", latest ? `${latest.event} (${formatShortTime(latest.timestamp)})` : "None recorded"],
+        ["Checkpoint Sequence", String(selected.checkpoint_sequence ?? 0)],
+        ["Stage Started", dualTimeNode(selected.started_at)],
+        ["Stage Completed", dualTimeNode(selected.completed_at)],
+        ["Stage Duration", formatDuration(selected.stage_duration_seconds)],
+        ["Last Activity", dualTimeNode(selected.last_activity)],
+        ["Latest Outcome", latest ? `${latest.event} (${formatDualTimeText(latest.timestamp)})` : "None recorded"],
+        ...(selected.tirion_telemetry
+          ? [
+              ["Tirion Runtime Status", selected.tirion_telemetry.message || humanLabel(selected.tirion_telemetry.status)],
+              ["Tirion Live Invoked", selected.tirion_telemetry.invoked_live ? "Yes (Isolated)" : "No (Offline Skipped)"],
+            ]
+          : []),
         ...(selected.historical_reference ? [["Historical Reference", selected.historical_reference]] : []),
       ]),
       el("h3", { text: "Agent Execution History" }),
-      (selected.history || []).length ? el("ul", { class: "timeline" }, selected.history.slice().reverse().map((h) => el("li", { class: "timeline-item", text: `${formatShortTime(h.timestamp)} · ${h.event} [${h.task_id || "SYSTEM"}]` }))) : el("p", { class: "meta-text", text: "No agent execution history recorded." })
+      (selected.history || []).length ? el("ul", { class: "timeline" }, selected.history.slice().reverse().map((h) => el("li", { class: "timeline-item", text: `${formatDualTimeText(h.timestamp)} · ${h.event} (${h.stage || "—"}: ${h.outcome || "recorded"}) [${h.task_id || "SYSTEM"}]` }))) : el("p", { class: "meta-text", text: "No agent execution history recorded." })
     );
   }
   const layersCard = document.getElementById("runtime-layers-card");
@@ -517,14 +593,25 @@ function renderTasks(snap) {
 function openTaskDialog(task) {
   document.getElementById("task-dialog-title").textContent = `Task ${task.task_id}`;
   const body = document.getElementById("task-dialog-body");
+  const tir = task.tirion_outcome || null;
+  const psum = task.proposal_summary || null;
   clearNode(body);
   body.append(
     kvList([
-      ["Source", task.source], ["Risk / Priority", task.risk_classification], ["Assigned Agent", task.assigned_agent],
+      ["Source", task.source], ["Repository", task.repo_id || psum?.repo_id || "nightops-ai"],
+      ["Finding ID", task.finding_id || psum?.finding_id || "None"],
+      ["Remediation Source", task.remediation_source || psum?.remediation_source || psum?.generation_mode || "investigation_only"],
+      ["Source Revision", task.source_revision || psum?.source_revision || "Unavailable"],
+      ["Risk / Priority", task.risk_classification], ["Assigned Agent", task.assigned_agent],
+      ["Execution Mode", task.execution_mode || "offline_deterministic"],
+      ["Worker PID", task.worker_pid ? String(task.worker_pid) : "Unavailable"],
       ["Approved Scope", (task.approved_scope || []).join(", ") || "None"], ["Changed Files", (task.changed_files || []).join(", ") || "None"],
       ["Status", badgeFor(task.verification_status)], ["Human Approval", task.human_approval_status], ["Blocking Reason", task.blocking_reason || "None"],
       ["Workflow Run ID", el("span", { class: "mono", text: task.workflow_run_id || "Unavailable" })],
-      ["Checkpoint Seq", String(task.checkpoint_sequence ?? "—")], ["Updated At", task.updated_at || "Unavailable"], ["Rollback Info", task.rollback_info || "None recorded"],
+      ["Checkpoint Seq", String(task.checkpoint_sequence ?? "—")], ["Updated At", dualTimeNode(task.updated_at)], ["Rollback Info", task.rollback_info || "None recorded"],
+      ["Validation Status", psum?.validation_results?.status ? badgeFor(psum.validation_results.status) : "Investigation Only"],
+      ["Tirion Status", tir ? (tir.message || humanLabel(tir.status || "recorded")) : "Not invoked in current snapshot"],
+      ...(tir ? [["Tirion Diff / Validation", `diff=${tir.diff_available ? "yes" : "no"} · validation=${tir.validation_outcome || "n/a"} · invoked_live=${tir.invoked_live ? "yes" : "no"}`]] : []),
     ]),
     el("h2", { text: "Issue / Scope Evidence" }), el("pre", { class: "mono", text: JSON.stringify(task.issue_info || "None", null, 2) }),
     ...(task.proposal_summary?.diff_preview
@@ -599,8 +686,11 @@ function renderSecurity(snap) {
       ["Counts (P/F/S)", sq.tests?.total !== null && sq.tests?.total !== undefined ? `${sq.tests.passed ?? 0}/${sq.tests.failed ?? 0}/${sq.tests.skipped ?? 0}` : "Unavailable"],
       ["Ruff Lint", badgeFor(sq.lint?.status || "unavailable")], ["Filesystem Checks", badgeFor(sq.filesystem_checks?.status || "verification_pending")],
     ])]),
-    el("article", { class: "card" }, [el("h2", { text: "Security Policy & Rollback Guardrails" }), kvList([
-      ["Reviewer Static Gate", badgeFor(sq.reviewer_findings?.status || "unavailable")], ["Rejected Changes", String(sq.rejected_unauthorized_changes ?? 0)],
+    el("article", { class: "card" }, [el("h2", { text: "Security Policy & Custom Checks" }), kvList([
+      ["Reviewer Static Gate", badgeFor(sq.reviewer_findings?.status || "unavailable")],
+      ["Custom DevOps/Sec Checks", badgeFor(sq.custom_security_checks?.status || "unavailable")],
+      ["DevOps/Sec Findings", `${sq.custom_security_checks?.devops_and_security_count ?? 0} total (${sq.custom_security_checks?.confirmed_count ?? 0} confirmed)`],
+      ["Rejected Changes", String(sq.rejected_unauthorized_changes ?? 0)],
       ["Protected Path Violations", String(sq.protected_path_violations ?? 0)], ["Unresolved TX Journal", sq.tx_journal_unresolved ? badgeFor("recovery_required") : badgeFor("clean", "success")],
     ]), el("p", { class: "meta-text", text: sq.reviewer_findings?.disclaimer || "" })])
   );
@@ -651,45 +741,80 @@ function renderSecurity(snap) {
 
 function renderRecovery(snap) {
   const rc = snap.recovery_center || {}, tx = rc.transaction_status || {}, kpiHost = document.getElementById("recovery-kpis");
+  const cur = rc.current_recovery_demonstration || rc.verified_recovery_record || null;
+  const counts = cur?.stage_execution_counts || {};
   clearNode(kpiHost);
-  for (const [label, val] of [["Completed Stages", String((rc.completed_stages || []).length)], ["Interrupted Stage", rc.interrupted_stage || "None"], ["Observed Interruptions", String((rc.observed_interruptions || []).length)], ["Duplicates Prevented", String(rc.duplicate_execution_prevented_count ?? 0)]]) {
+  for (const [label, val] of [
+    ["Recovery State", humanLabel(cur?.lifecycle_state || rc.verification_tiers?.live_omega_native_recovery || "ready")],
+    ["Interrupted Stage", rc.interrupted_stage || cur?.interrupted_stage || "None"],
+    ["Original / Restart PID", cur ? `${cur.original_pid ?? "—"} → ${cur.restarted_pid ?? "—"}` : "—"],
+    ["Recovery Duration", cur?.recovery_duration_seconds !== undefined ? `${cur.recovery_duration_seconds}s` : `${(rc.completed_stages || []).length} stages`],
+  ]) {
     kpiHost.append(el("article", { class: "card kpi-card" }, [el("p", { class: "kpi-label", text: label }), el("p", { class: "kpi-value", text: val })]));
   }
   const cp = rc.latest_checkpoint, cpCard = document.getElementById("recovery-checkpoint-card"), tiers = rc.verification_tiers || {}, tiersCard = document.getElementById("recovery-tiers-card");
   clearNode(cpCard); clearNode(tiersCard);
-  cpCard.append(el("h2", { text: "Checkpoint & Transaction Journal Status" }), kvList([
-    ["Checkpoint File", el("span", { class: "mono", text: cp?.file || "None persisted" })], ["Checkpoint Sequence", String(cp?.checkpoint_sequence ?? 0)],
-    ["Workflow Run ID", el("span", { class: "mono", text: cp?.workflow_run_id || "None" })],
-    ["TX Journal State", tx.tx_journal_present ? badgeFor("recovery_required") : badgeFor("clean", "success")],
-    ["Preserved Restart Backup", el("span", { class: "mono", text: rc.preserved_interruption_backup || "None referenced" })],
-  ]));
+  const steps = rc.lifecycle_steps || [];
+  cpCard.append(
+    el("h2", { text: "Native Omega Recovery Lifecycle & Checkpoints" }),
+    steps.length
+      ? el("div", { class: "funnel-row" }, steps.map((st) => el("div", { class: "funnel-step" }, [el("span", { class: "meta-text", text: st.label }), badgeFor(st.status === "current" ? cur?.lifecycle_state || "running" : st.status)])))
+      : el("p", { class: "meta-text", text: "No lifecycle state recorded." }),
+    kvList([
+      ["Recovery Task / Workflow", cur ? `${cur.task_id} · ${cur.workflow_run_id || "—"}` : "No active recovery demo"],
+      ["PID Transition", cur ? `Original PID ${cur.original_pid ?? "—"} → Restarted PID ${cur.restarted_pid ?? "—"} (${cur.termination_confirmed ? "kill confirmed" : "active"})` : "Unavailable"],
+      ["Checkpoint Progression", cur ? `Seq ${cur.pre_checkpoint_sequence ?? 0} → ${cur.post_checkpoint_sequence ?? "pending"}` : `Latest seq ${cp?.checkpoint_sequence ?? 0}`],
+      ["Checkpoint File", el("span", { class: "mono", text: cp?.file || "None persisted" })],
+      ["Worker Startup / Interrupted", cur ? `${formatShortTime(cur.worker_startup_at)} / ${formatShortTime(cur.interrupted_at)}` : "Unavailable"],
+      ["Restarted / Resumed / Done", cur ? `${formatShortTime(cur.restarted_at)} / ${formatShortTime(cur.resumed_at)} / ${formatShortTime(cur.recovery_completed_at)}` : "Unavailable"],
+      ["Stage Exec Counts", Object.keys(counts).length ? `inspect=${counts.inspect ?? 0}, tirion=${counts.tirion ?? 0}, test=${counts.test ?? 0}, review=${counts.review ?? 0} · dup_prevented=${cur?.no_duplicate_stage_execution ? "yes" : "no"}` : "Unavailable"],
+      ["TX Journal State", tx.tx_journal_present ? badgeFor("recovery_required") : badgeFor("clean", "success")],
+    ])
+  );
   tiersCard.append(el("h2", { text: "Recovery Verification Classification" }), kvList([
-    ["Omega Offline Resume", badgeFor(tiers.live_omega_native_recovery || "pending")],
+    ["Omega Offline Resume", badgeFor(tiers.live_omega_native_recovery || "pending_ubuntu_integration")],
     ["Python Subprocess Kill", badgeFor(tiers.python_subprocess_recovery || "unknown", "accent")],
     ["Mocked Unit Tests", badgeFor(tiers.mocked_unit_recovery_tests || "unknown", "accent")],
+    ["Telemetry Integrity", rc.telemetry_corrupt ? badgeFor("corrupt_recovery_telemetry") : badgeFor(cur ? "verified" : "unavailable", cur ? "success" : "neutral")],
+    ["Historical Resumes", String((rc.historical_recovery_evidence || []).length)],
+    ["Preserved Restart Backup", el("span", { class: "mono", text: rc.preserved_interruption_backup || "None referenced" })],
   ]), el("p", { class: "meta-text", text: rc.safety_note || "" }));
 
-  const tlCard = document.getElementById("recovery-timeline-card"), events = filterBySessionAndRange(rc.recovery_timeline || [], "timestamp"), interrupts = rc.observed_interruptions || [];
+  const tlCard = document.getElementById("recovery-timeline-card"), events = filterBySessionAndRange(rc.recovery_timeline || [], "timestamp"), interrupts = rc.observed_interruptions || [], histRes = rc.historical_recovery_evidence || [];
   clearNode(tlCard);
   tlCard.append(el("h2", { text: "Recovery & Interruption Timeline" }));
-  if (!events.length && !interrupts.length) { tlCard.append(el("p", { class: "meta-text", text: "No recovery events recorded in selected window." })); return; }
+  if (!cur && !events.length && !interrupts.length && !histRes.length) { tlCard.append(el("p", { class: "meta-text", text: "No recovery events recorded in selected window." })); return; }
   const tl = el("ul", { class: "timeline" });
-  for (const intr of interrupts) tl.append(el("li", { class: "timeline-item" }, [el("span", { class: "mono", text: intr.ended_at || intr.started_at || "—" }), " · ", badgeFor("observed_interruption", "warning"), ` ${intr.session_key}: ended unexpectedly (${intr.event_count} events).`]));
-  for (const ev of events.slice().reverse()) tl.append(el("li", { class: "timeline-item" }, [el("span", { class: "mono", text: formatShortTime(ev.timestamp) }), " · ", el("strong", { text: ev.event || "event" }), ` [${ev.task_id || "SYSTEM"}] ${ev.details || ""}`]));
+  if (cur) tl.append(el("li", { class: "timeline-item" }, [el("span", { class: "mono", text: formatDualTimeText(cur.recovery_completed_at || cur.interrupted_at || cur.worker_startup_at) }), " · ", badgeFor(cur.lifecycle_state), ` ${cur.task_id}: orig_pid=${cur.original_pid ?? "—"} -> restarted_pid=${cur.restarted_pid ?? "—"}, seq ${cur.pre_checkpoint_sequence ?? 0}->${cur.post_checkpoint_sequence ?? "—"}`]));
+  for (const intr of interrupts) tl.append(el("li", { class: "timeline-item" }, [el("span", { class: "mono", text: formatDualTimeText(intr.ended_at || intr.started_at) }), " · ", badgeFor("observed_interruption", "warning"), ` ${intr.session_key}: ended unexpectedly (${intr.event_count} events).`]));
+  for (const ev of events.slice().reverse()) tl.append(el("li", { class: "timeline-item" }, [el("span", { class: "mono", text: formatDualTimeText(ev.timestamp) }), " · ", el("strong", { text: ev.event || "event" }), ` [${ev.task_id || "SYSTEM"}] ${ev.details || ""}`]));
   tlCard.append(tl);
 }
 
 function renderMorningReport(report) {
-  if (!report) return;
-  const ov = report.session_overview || {}, dur = report.execution_duration || {}, backlog = report.remaining_backlog || {}, refs = report.evidence_references || {};
-  document.getElementById("report-meta").textContent = `Generated: ${report.generated_at || "unavailable"} | Session: ${ov.session_id || "unavailable"} | Full 6h: ${ov.full_six_hour_completed ? "Yes" : "No"}`;
   const body = document.getElementById("morning-report-body");
+  if (!report) {
+    document.getElementById("report-meta").textContent = state.selectedSessionKey === "all" ? "No Morning Report loaded." : `Loading Morning Report for ${state.selectedSessionKey}…`;
+    clearNode(body);
+    return;
+  }
+  const ov = report.session_overview || {}, dur = report.execution_duration || {}, backlog = report.remaining_backlog || {}, refs = report.evidence_references || {};
+  const counters = report.selected_session_counters || {}, curQual = report.current_quality_metrics || {};
+  const scopeLabel = report.report_scope === "session" ? `Session (${ov.session_id || state.selectedSessionKey})` : "All recorded (latest summary)";
+  const completedCount = counters.tasks_completed ?? (report.work_completed || []).length;
+  const invCount = counters.investigations_completed ?? (report.investigations_completed || []).length;
+  const appliedCount = counters.applied_changes ?? (report.applied_changes || []).length;
+  const histTag = report.tests_executed?.is_historical ? "Historical (Session)" : "Current Baseline";
+  const testsVal = report.tests_executed?.available ? `${report.tests_executed.status} (${report.tests_executed.passed ?? 0} passed)` : (report.tests_executed?.status || "unavailable");
+  const curCovPct = curQual.coverage?.percent;
+  const curTestsVal = curQual.tests?.available ? `${curQual.tests.status} (${curQual.tests.passed ?? 0} passed)` : (curQual.tests?.status || "unavailable");
+  document.getElementById("report-meta").textContent = `Generated: ${formatDualTimeText(report.generated_at)} | Scope: ${scopeLabel} | Session: ${ov.session_id || "unavailable"} | Full 6h: ${ov.full_six_hour_completed ? "Yes" : "No"}`;
   clearNode(body);
   for (const [heading, content] of [
-    ["Session & Execution Summary", kvList([["Overall State", badgeFor(ov.overall_state || "unavailable")], ["Started", dur.started_at || "Unavailable"], ["Elapsed", formatDuration(dur.elapsed_seconds)], ["6-Hour Completion", ov.full_six_hour_completed ? "Completed >= 6h" : "Incomplete / Bounded Smoke"], ["Operating Mode", report.operating_mode || "unavailable"]])],
-    ["Work Outcomes & Approvals", kvList([["Investigations Completed", (report.investigations_completed || []).join(", ") || "None"], ["Applied Changes", (report.applied_changes || []).join(", ") || "None (proposed only)"], ["Rejected Proposals", (report.rejected_proposals || []).join(", ") || "None"], ["Pending Approvals", (report.pending_approvals || []).join(", ") || "None"], ["Findings / Proposals", `${report.findings_discovered_count ?? 0} discovered · ${(report.changes_proposed || []).length} staged`]])],
-    ["Quality, Security & AI Usage", kvList([["Tests", badgeFor(report.tests_executed?.status || "unavailable")], ["Coverage", report.coverage_summary?.percent !== null && report.coverage_summary?.percent !== undefined ? `${report.coverage_summary.percent}%` : "Unavailable"], ["Local SonarQube", badgeFor(report.quality_gate_results?.status || "unavailable")], ["Cloud SonarQube", badgeFor(report.sonar_cloud_status?.status || "not_configured")], ["Recovery Events", String((report.recovery_events || []).length)]])],
-    ["Backlog, Evidence References & Next Actions", el("div", {}, [kvList([["Latest Checkpoint", refs.latest_checkpoint || "None"], ["Restart Backup", refs.preserved_interruption_backup || "None"], ["Workload Findings", String((backlog.workload_findings || []).length)]]), el("h3", { text: "Recommended Next Actions" }), el("ul", {}, (report.recommended_next_actions || []).map((a) => el("li", { text: a }))), el("h3", { text: "Known Limitations" }), el("ul", { class: "meta-text" }, (report.known_limitations || []).map((l) => el("li", { text: l })))])],
+    ["Session & Execution Summary", kvList([["Report Scope", scopeLabel], ["Session ID", el("span", { class: "mono", text: ov.session_id || "unavailable" })], ["Overall State", badgeFor(ov.overall_state || "unavailable")], ["Started", dualTimeNode(dur.started_at)], ["Measured Duration", formatDuration(dur.elapsed_seconds)], ["Configured Duration", dur.configured_window_seconds ? `${formatDuration(dur.configured_window_seconds)} (${dur.configured_window_seconds}s)` : "Unavailable"], ["6-Hour Completion", ov.full_six_hour_completed ? "Completed >= 6h (true)" : "false"], ["Operating Mode", report.operating_mode || "unavailable"]])],
+    ["Work Outcomes & Approvals", kvList([["Completed Tasks", `${completedCount}${(report.work_completed || []).length ? ` (${(report.work_completed || []).slice(0, 6).join(", ")}${(report.work_completed || []).length > 6 ? "…" : ""})` : ""}`], ["Completed Investigations", `${invCount}`], ["Applied Changes", `${appliedCount} (${(report.applied_changes || []).join(", ") || "None"})`], ["Rejected Proposals", (report.rejected_proposals || []).join(", ") || "None"], ["Pending Approvals", (report.pending_approvals || []).join(", ") || "None"], ["Failed Validations", (report.failed_validations || []).join(", ") || "None"], ["DevOps & Sec Findings", String((report.devops_findings || []).length)], ["Findings / Proposals", `${report.findings_discovered_count ?? 0} discovered · ${(report.changes_proposed || []).length} staged`]])],
+    ["Quality, Security & AI Usage", kvList([["Quality Scope", histTag], ["Session Tests", testsVal], ["Session Coverage", report.coverage_summary?.percent !== null && report.coverage_summary?.percent !== undefined ? `${report.coverage_summary.percent}%` : "Unavailable"], ["Session Local SonarQube", badgeFor(report.quality_gate_results?.status || "unavailable")], ["Current Tests / Coverage", `${curTestsVal} · ${curCovPct !== null && curCovPct !== undefined ? `${curCovPct}%` : "Unavailable"}`], ["Current Local SonarQube", badgeFor(curQual.quality_gate?.status || report.quality_gate_results?.status || "unavailable")], ["Cloud SonarQube", badgeFor(report.sonar_cloud_status?.status || "not_configured")], ["Recovery Events", String((report.recovery_events || []).length)], ["Remaining Risks", (report.remaining_risks || []).join("; ") || "None"]])],
+    ["Backlog, Evidence References & Next Actions", el("div", {}, [kvList([["Latest Checkpoint", refs.latest_checkpoint || "None"], ["Restart Backup", refs.preserved_interruption_backup || "None"], ["Audit Events in Scope", String(refs.audit_events_count ?? 0)], ["Workload Findings", String((backlog.workload_findings || []).length)]]), el("h3", { text: "Recommended Next Actions" }), el("ul", {}, (report.recommended_next_actions || []).map((a) => el("li", { text: a }))), el("h3", { text: "Known Limitations" }), el("ul", { class: "meta-text" }, (report.known_limitations || []).map((l) => el("li", { text: l })))])],
   ]) body.append(el("section", { class: "report-section" }, [el("h2", { text: heading }), content]));
 }
 
@@ -715,9 +840,9 @@ function renderLogs(payload) {
   if (!slice.length) { tbody.append(el("tr", {}, [el("td", { colspan: "6", text: "No audit events match current filters." })])); return; }
   slice.forEach((ev, i) => {
     const key = `${ev.timestamp || ""}-${ev.task_id || ""}-${ev.event || ""}-${i}`, open = state.expandedLogKeys.has(key);
-    const out = ev.details || ev.human_approval_status || ev.rollback_outcome || "—";
+    const out = ev.details || ev.tirion_outcome?.message || ev.outcome || ev.human_approval_status || ev.rollback_outcome || "—";
     tbody.append(el("tr", {}, [
-      el("th", { scope: "row", class: "mono", text: formatShortTime(ev.timestamp) }),
+      el("th", { scope: "row", class: "mono", title: formatUtcTimestamp(ev.timestamp), text: formatShortTime(ev.timestamp) }),
       el("td", { "data-label": "Agent", text: ev.agent || "system" }),
       el("td", { "data-label": "Task ID", class: "mono", text: ev.task_id || "—" }),
       el("td", { "data-label": "Event", class: "mono", text: ev.event || "unknown" }),
@@ -785,25 +910,107 @@ async function fetchJson(path, signal) {
   return res.json();
 }
 
-async function refreshData() {
-  if (state.inFlight) state.inFlight.abort();
-  state.inFlight = new AbortController();
+function hasActiveActivityFilter() {
+  return ["log-agent-filter", "log-severity-filter", "log-task-filter", "log-search", "log-date-from"].some(
+    (id) => (document.getElementById(id)?.value || "").trim().length > 0
+  );
+}
+
+function desiredPollIntervalMs(snap) {
+  const rcState = snap?.recovery_center?.current_recovery_demonstration?.lifecycle_state;
+  const active = Boolean(
+    snap?.overall_state === "running"
+    || snap?.session?.scheduler_running
+    || snap?.session?.worker_running
+    || ["running", "checkpoint_saved", "interrupted", "restarting", "resuming"].includes(rcState)
+  );
+  return active ? 5000 : 15000;
+}
+
+function buildApiQuery(extra = {}) {
+  const q = new URLSearchParams();
+  if (state.previewQuery) q.set("preview", "demo");
+  if (state.selectedSessionKey && state.selectedSessionKey !== "all") q.set("session", state.selectedSessionKey);
+  for (const [k, v] of Object.entries(extra)) if (v !== undefined && v !== null) q.set(k, String(v));
+  const qs = q.toString();
+  return qs ? `?${qs}` : "";
+}
+
+async function fetchSelectedMorningReport() {
+  if (state.selectedSessionKey === "all") {
+    state.selectedSessionReport = state.snapshot?.morning_report || null;
+    state.selectedReportSessionKey = "all";
+    renderMorningReport(state.selectedSessionReport);
+    return state.selectedSessionReport;
+  }
+  if (state.reportInFlight) state.reportInFlight.abort();
+  const requestedKey = state.selectedSessionKey;
+  const controller = new AbortController();
+  state.reportInFlight = controller;
+  renderMorningReport(null);
   try {
-    const snap = await fetchJson(`/api/snapshot${state.previewQuery}`, state.inFlight.signal);
-    showAlert(""); renderAll(snap);
+    const report = await fetchJson(`/api/morning-report${buildApiQuery({ format: "json" })}`, controller.signal);
+    if (state.selectedSessionKey === requestedKey) {
+      state.selectedSessionReport = report;
+      state.selectedReportSessionKey = requestedKey;
+      renderMorningReport(report);
+    }
+    return report;
   } catch (err) {
-    if (err.name !== "AbortError") { replaceBadge("connection-status-pill", "disconnected", "critical"); showAlert(`Unable to load live telemetry (${err.message}).`); }
-  } finally { state.inFlight = null; }
+    if (err.name !== "AbortError") showAlert(`Unable to load session Morning Report (${err.message}).`);
+    return null;
+  } finally {
+    if (state.reportInFlight === controller) state.reportInFlight = null;
+  }
+}
+
+async function refreshData() {
+  if (state.inFlight) return;
+  const controller = new AbortController();
+  state.inFlight = controller;
+  try {
+    const snap = await fetchJson(`/api/snapshot${buildApiQuery()}`, controller.signal);
+    state.pollFailures = 0;
+    state.lastPollIntervalMs = desiredPollIntervalMs(snap);
+    showAlert("");
+    if (state.activeView === "logs" || hasActiveActivityFilter()) {
+      await refreshActivity();
+    } else {
+      state.activityPayload = null;
+    }
+    renderAll(snap);
+  } catch (err) {
+    if (err.name !== "AbortError") {
+      state.pollFailures += 1;
+      replaceBadge("connection-status-pill", state.pollFailures > 1 ? "stale" : "disconnected", "critical");
+      showAlert(`Synchronization degraded/disconnected (${err.message}).`);
+    }
+  } finally {
+    state.inFlight = null;
+    scheduleNextPoll();
+  }
 }
 
 async function refreshActivity() {
+  if (state.activityInFlight) state.activityInFlight.abort();
+  const controller = new AbortController();
+  state.activityInFlight = controller;
   const q = new URLSearchParams({ limit: "200" });
   if (state.previewQuery) q.set("preview", "demo");
   for (const [param, id] of [["agent", "log-agent-filter"], ["severity", "log-severity-filter"], ["task", "log-task-filter"], ["q", "log-search"]]) {
     const val = document.getElementById(id).value.trim(); if (val) q.set(param, val);
   }
-  try { const payload = await fetchJson(`/api/activity?${q.toString()}`); state.activityPayload = payload; renderLogs(payload); }
-  catch (err) { showAlert(`Unable to load activity logs (${err.message}).`); }
+  const df = (document.getElementById("log-date-from")?.value || "").trim();
+  if (df) q.set("from", `${df}T00:00:00`);
+  try {
+    const payload = await fetchJson(`/api/activity?${q.toString()}`, controller.signal);
+    state.activityPayload = payload;
+    renderLogs(payload);
+  } catch (err) {
+    if (err.name !== "AbortError") showAlert(`Unable to load activity logs (${err.message}).`);
+  } finally {
+    state.activityInFlight = null;
+  }
 }
 
 function downloadBlob(filename, content, mimeType) {
@@ -812,7 +1019,7 @@ function downloadBlob(filename, content, mimeType) {
 }
 
 async function exportReportFormat(fmt, filename, mime) {
-  const q = `?format=${fmt}${state.previewQuery ? "&preview=demo" : ""}`;
+  const q = buildApiQuery({ format: fmt });
   const res = await fetch(`/api/morning-report${q}`, { cache: "no-store" });
   if (res.ok) downloadBlob(filename, await res.text(), mime);
 }
@@ -840,17 +1047,23 @@ function setupDialogs() {
   }
 }
 
+function scheduleNextPoll() {
+  if (state.pollTimer) { clearTimeout(state.pollTimer); state.pollTimer = null; }
+  if (state.autoRefresh && !document.hidden) {
+    state.pollTimer = setTimeout(() => { void refreshData(); }, state.lastPollIntervalMs);
+  }
+}
+
 function setupPolling() {
-  const stop = () => { if (state.pollTimer) { clearInterval(state.pollTimer); state.pollTimer = null; } };
-  const start = () => { stop(); if (state.autoRefresh && !document.hidden) state.pollTimer = setInterval(refreshData, 15000); };
+  const stop = () => { if (state.pollTimer) { clearTimeout(state.pollTimer); state.pollTimer = null; } };
   document.getElementById("polling-toggle-btn").addEventListener("click", (e) => {
     state.autoRefresh = !state.autoRefresh;
     e.currentTarget.textContent = state.autoRefresh ? "Auto-Refresh: On" : "Auto-Refresh: Off";
     e.currentTarget.setAttribute("aria-pressed", state.autoRefresh ? "true" : "false");
-    start();
+    if (state.autoRefresh) scheduleNextPoll(); else stop();
   });
-  document.addEventListener("visibilitychange", () => { if (document.hidden) stop(); else { void refreshData(); start(); } });
-  start();
+  document.addEventListener("visibilitychange", () => { if (document.hidden) stop(); else { void refreshData(); } });
+  scheduleNextPoll();
 }
 
 function init() {
@@ -880,7 +1093,18 @@ function init() {
   });
 
   document.getElementById("manual-refresh-btn").addEventListener("click", refreshData);
-  document.getElementById("session-select").addEventListener("change", (e) => { state.selectedSessionKey = e.target.value; if (state.snapshot) renderAll(state.snapshot); });
+  document.getElementById("session-select").addEventListener("change", (e) => {
+    state.selectedSessionKey = e.target.value;
+    if (state.selectedSessionKey === "all") {
+      state.selectedSessionReport = state.snapshot?.morning_report || null;
+      state.selectedReportSessionKey = "all";
+    } else {
+      state.selectedSessionReport = null;
+      state.selectedReportSessionKey = "";
+    }
+    if (state.snapshot) renderAll(state.snapshot);
+    if (state.selectedSessionKey !== "all") void fetchSelectedMorningReport();
+  });
   document.getElementById("time-range-select").addEventListener("change", (e) => { state.timeRange = e.target.value; if (state.snapshot) renderAll(state.snapshot); });
   document.getElementById("global-search").addEventListener("input", renderGlobalSearch);
 
@@ -903,11 +1127,14 @@ function init() {
   });
 
   document.getElementById("copy-report-btn").addEventListener("click", async () => {
-    if (!state.snapshot?.morning_report) return;
-    const r = state.snapshot.morning_report;
-    try { await navigator.clipboard.writeText(`NIGHTOPS AI Morning Report | State: ${r.session_overview?.overall_state} | Elapsed: ${formatDuration(r.execution_duration?.elapsed_seconds)} | Tests: ${r.tests_executed?.status} | Local SonarQube: ${r.quality_gate_results?.status}`); announce("Summary copied."); } catch (_e) { announce("Clipboard unavailable."); }
+    const r = activeMorningReport() || (state.selectedSessionKey !== "all" ? await fetchSelectedMorningReport() : null);
+    if (!r) return;
+    try { await navigator.clipboard.writeText(`NIGHTOPS AI Morning Report | Session: ${r.session_overview?.session_id} | State: ${r.session_overview?.overall_state} | Elapsed: ${formatDuration(r.execution_duration?.elapsed_seconds)} | Tests: ${r.tests_executed?.status} | Local SonarQube: ${r.quality_gate_results?.status}`); announce("Summary copied."); } catch (_e) { announce("Clipboard unavailable."); }
   });
-  document.getElementById("export-json-btn").addEventListener("click", () => state.snapshot?.morning_report && downloadBlob("nightops-morning-report.json", JSON.stringify(state.snapshot.morning_report, null, 2), "application/json;charset=utf-8"));
+  document.getElementById("export-json-btn").addEventListener("click", async () => {
+    const r = activeMorningReport() || (state.selectedSessionKey !== "all" ? await fetchSelectedMorningReport() : null);
+    if (r) downloadBlob("nightops-morning-report.json", JSON.stringify(r, null, 2), "application/json;charset=utf-8");
+  });
   document.getElementById("export-md-btn").addEventListener("click", () => void exportReportFormat("markdown", "nightops-morning-report.md", "text/markdown;charset=utf-8"));
   document.getElementById("export-csv-btn").addEventListener("click", () => void exportReportFormat("csv", "nightops-morning-report.csv", "text/csv;charset=utf-8"));
   document.getElementById("print-report-btn").addEventListener("click", () => { switchView("morning-report"); window.print(); });

@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from agents.devops_analyzer import discover_devops_and_security_findings
 from agents.filesystem_checks import filesystem_cycle
 from agents.issue_prioritizer import (
     HIGH_RISK_KEYWORDS,
@@ -41,6 +42,8 @@ TASK_CATEGORIES = frozenset({
     "lint_remediation",
     "reliability",
     "security_remediation",
+    "devops_remediation",
+    "cicd_review",
     "configuration_correction",
     "documentation_improvement",
     "dependency_review",
@@ -647,7 +650,15 @@ def discover_repository_findings(
         baseline_commit=baseline_commit,
         run_fs_checks=run_fs_checks,
     )
-    all_findings = [*sonar_findings, *ruff_findings, *other_findings, *cov_findings]
+    devops_scan = discover_devops_and_security_findings(
+        repo_root,
+        repo_id=repo_id,
+        baseline_commit=baseline_commit,
+    )
+    devops_findings = [
+        EngineeringFinding(**item) for item in devops_scan.get("findings", [])
+    ]
+    all_findings = [*sonar_findings, *ruff_findings, *devops_findings, *other_findings, *cov_findings]
     # Deterministic deduplication by finding_id
     dedup: dict[str, EngineeringFinding] = {}
     for finding in all_findings:
@@ -659,6 +670,7 @@ def discover_repository_findings(
         "repo_id": repo_id,
         "baseline_commit": baseline_commit,
         "sonar_status": sonar_meta,
+        "docker_environment": devops_scan.get("docker_environment"),
         "counts": {
             "total": len(ordered),
             "confirmed_finding": sum(1 for f in ordered if f.classification == "confirmed_finding"),
@@ -684,6 +696,10 @@ def _classify_finding_to_task(finding: dict[str, Any]) -> tuple[str, str, bool]:
         "documentation_check": "documentation_improvement",
         "recovery_check": "recovery_verification",
         "filesystem_safety": "security_remediation",
+        "secret_scan": "security_remediation",
+        "dockerfile_analysis": "devops_remediation",
+        "compose_analysis": "devops_remediation",
+        "cicd_analysis": "cicd_review",
         "sonarqube": "reliability",
         "sonarqube_gate": "configuration_correction",
         "sonarqube_status": "configuration_correction",
@@ -693,11 +709,19 @@ def _classify_finding_to_task(finding: dict[str, Any]) -> tuple[str, str, bool]:
     if category == "test_coverage":
         return category, "low", False
 
+    rule_id = str(finding.get("rule_id") or "")
+    if category == "devops_remediation" and rule_id in {
+        "DEVOPS_DOCKERFILE_ROOT_USER",
+        "DEVOPS_COMPOSE_CAPABILITIES",
+        "DEVOPS_COMPOSE_PUBLIC_PORT",
+    }:
+        return category, "medium", True
+
     is_sensitive_path = any(rel.startswith(prefix) or rel == prefix for prefix in SECURITY_SENSITIVE_PATHS)
     has_risk_kw = any(kw in impact for kw in HIGH_RISK_KEYWORDS)
-    if category in {"security_remediation", "recovery_verification", "dependency_review"} or is_sensitive_path or has_risk_kw:
+    if category in {"security_remediation", "recovery_verification", "dependency_review", "cicd_review"} or is_sensitive_path or has_risk_kw:
         return category, "high", True
-    if category in {"configuration_correction", "regression_test", "reliability"}:
+    if category in {"configuration_correction", "regression_test", "reliability", "devops_remediation"}:
         return category, "medium", True
     return category, "low", category in {"lint_remediation", "documentation_improvement"}
 

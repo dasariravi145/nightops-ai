@@ -18,6 +18,7 @@ from agents.dashboard_contracts import (
     read_recent_audit_events,
     render_morning_report_csv,
     render_morning_report_markdown,
+    validate_session_selector,
 )
 from agents.safety import _is_link_or_reparse
 from integrations import control
@@ -397,7 +398,24 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             return
 
         if route == "/api/snapshot":
-            snap = build_command_center_snapshot(srv.workspace, preview_demo=preview_requested)
+            raw_session = (query.get("session") or query.get("session_id") or [None])[0]
+            try:
+                selected_session = validate_session_selector(raw_session)
+                snap = build_command_center_snapshot(
+                    srv.workspace,
+                    preview_demo=preview_requested,
+                    session_id=selected_session,
+                )
+            except ValueError:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST, {"error": "invalid_session"}, head_only=head_only
+                )
+                return
+            except KeyError:
+                self._send_json(
+                    HTTPStatus.NOT_FOUND, {"error": "session_not_found"}, head_only=head_only
+                )
+                return
             self._send_json(HTTPStatus.OK, snap, head_only=head_only)
             return
 
@@ -408,7 +426,24 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                     HTTPStatus.BAD_REQUEST, {"error": "invalid_format"}, head_only=head_only
                 )
                 return
-            report = build_morning_report_document(srv.workspace, preview_demo=preview_requested)
+            raw_session = (query.get("session") or query.get("session_id") or [None])[0]
+            try:
+                selected_session = validate_session_selector(raw_session)
+                report = build_morning_report_document(
+                    srv.workspace,
+                    preview_demo=preview_requested,
+                    session_id=selected_session,
+                )
+            except ValueError:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST, {"error": "invalid_session"}, head_only=head_only
+                )
+                return
+            except KeyError:
+                self._send_json(
+                    HTTPStatus.NOT_FOUND, {"error": "session_not_found"}, head_only=head_only
+                )
+                return
             if fmt == "markdown":
                 md = render_morning_report_markdown(report).encode("utf-8")
                 self._write_bytes(

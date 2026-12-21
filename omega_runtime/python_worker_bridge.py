@@ -4,6 +4,8 @@ import json
 import os
 import signal
 import sys
+import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 ROOT = (
@@ -14,7 +16,8 @@ ROOT = (
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from agents.audit import sanitize_audit_value
+from agents import audit
+from agents.audit import record_structured_event, sanitize_audit_value
 from agents.contracts import ApprovedScope, fence_untrusted_text
 from agents.discovery import BACKLOG_FILE, run_engineering_discovery
 from agents.evidence import collect_evidence
@@ -28,10 +31,11 @@ from agents.journal import JOURNAL
 from agents.proposals import verify_and_create_proposal
 from agents.repo_onboarding import REPOSITORIES_FILE, get_active_repository
 from agents.reviewer import Reviewer
+from agents.session_accounting import update_session_heartbeat
 from agents.tester import Tester
 from agents.tx_journal import TransactionJournal
 from agents.workflow import STOP_FILE
-from agents.workflow_state import WorkflowStateStore
+from agents.workflow_state import WorkflowStateCorruptionError, WorkflowStateStore
 from integrations.budget import (
     operating_mode,
     record_usage_outcome,
@@ -282,6 +286,169 @@ def _handle_termination_signal(signum: int, _frame: object) -> None:
     raise SystemExit(128 + signum)
 
 
+STAGE_AGENT_MAP = {
+    "inspect": ("investigator", "repo_inspection"),
+    "tirion": ("developer", "tirion_worker"),
+    "test": ("tester", "testing"),
+    "review": ("reviewer", "security_review"),
+}
+
+
+def _execute_instrumented_stage(action: str, payload: dict) -> dict:
+    """Run one Omega subagent worker action with live intermediate telemetry."""
+    if action not in STAGE_AGENT_MAP:
+        return HANDLERS[action](payload)
+
+    agent, stage = STAGE_AGENT_MAP[action]
+    task_id = str(payload.get("taskId") or "SYSTEM")
+    scheduler_sid = payload.get("schedulerSessionId")
+    session_id = str(scheduler_sid or payload.get("sessionId") or f"omega-{task_id}")
+    workflow_run_id = payload.get("workflowRunId")
+    repo_id = str(payload.get("repoId") or "nightops-ai")
+    exec_mode = str(
+        payload.get("executionMode")
+        or ("offline_deterministic" if payload.get("dry_run", True) else "live")
+    )
+    cp_seq = payload.get("checkpointSequence")
+    log_target = ROOT / "logs" / "events.jsonl"
+    state_file = ROOT / "logs" / "workflow-state.json"
+    started_iso = datetime.now(UTC).isoformat()
+    started_mono = time.monotonic()
+    pid = os.getpid()
+
+    audit.LOG_FILE = log_target
+    try:
+        WorkflowStateStore(state_file=state_file, sync_legacy=False).mark_stage_started(
+            task_id,
+            stage,
+            agent=agent,
+            worker_pid=pid,
+            execution_mode=exec_mode,
+            omega_run_id=str(workflow_run_id) if workflow_run_id else None,
+            checkpoint_sequence=int(cp_seq) if isinstance(cp_seq, int) else None,
+        )
+    except (OSError, ValueError, RuntimeError, WorkflowStateCorruptionError):
+        pass
+
+    if isinstance(scheduler_sid, str) and scheduler_sid.strip():
+        try:
+            update_session_heartbeat(
+                session_id=scheduler_sid,
+                workspace=ROOT,
+                current_task_id=task_id,
+                current_stage=stage,
+                current_agent=agent,
+                current_operation=f"{stage}:{action}",
+                worker_pid=pid,
+            )
+        except OSError:
+            pass
+
+    record_structured_event(
+        task_id=task_id,
+        session_id=session_id,
+        workflow_run_id=str(workflow_run_id) if workflow_run_id else None,
+        repo_id=repo_id,
+        event="omega_stage_started",
+        agent=agent,
+        stage=stage,
+        worker_pid=pid,
+        execution_mode=exec_mode,
+        started_at=started_iso,
+        checkpoint_sequence=int(cp_seq) if isinstance(cp_seq, int) else None,
+        heartbeat_at=started_iso,
+        outcome="running",
+        log_file=log_target,
+    )
+
+    try:
+        result = HANDLERS[action](payload)
+    except Exception as exc:
+        elapsed = round(time.monotonic() - started_mono, 3)
+        completed_iso = datetime.now(UTC).isoformat()
+        record_structured_event(
+            task_id=task_id,
+            session_id=session_id,
+            workflow_run_id=str(workflow_run_id) if workflow_run_id else None,
+            repo_id=repo_id,
+            event="omega_stage_failed",
+            agent=agent,
+            stage=stage,
+            worker_pid=pid,
+            execution_mode=exec_mode,
+            started_at=started_iso,
+            completed_at=completed_iso,
+            duration_seconds=elapsed,
+            outcome="failed",
+            error_reason=type(exc).__name__,
+            log_file=log_target,
+        )
+        raise
+
+    elapsed = round(time.monotonic() - started_mono, 3)
+    completed_iso = datetime.now(UTC).isoformat()
+    tirion_info: dict | None = None
+    stage_outcome = "completed"
+    changed_files: list[str] = []
+    if action == "tirion" and isinstance(result, dict):
+        if result.get("status") == "skipped_live_tirion":
+            reason_msg = "Live Tirion invocation skipped — offline execution mode."
+            result = {**result, "reason": reason_msg, "execution_mode": "offline_deterministic"}
+            stage_outcome = "skipped_offline"
+            tirion_info = {
+                "status": "skipped_live_tirion",
+                "message": reason_msg,
+                "execution_mode": "offline_deterministic",
+                "invoked_live": False,
+                "process_state": "skipped",
+                "engineering_output_available": False,
+                "diff_available": False,
+                "validation_outcome": "not_run_offline",
+                "approval_required": False,
+            }
+        else:
+            stage_outcome = str(result.get("status") or "completed")
+            changed_files = list(((result.get("validation") or {}).get("changed_files")) or [])
+            tirion_info = {
+                "status": stage_outcome,
+                "execution_mode": exec_mode,
+                "invoked_live": stage_outcome != "skipped_live_tirion",
+                "process_state": stage_outcome,
+                "engineering_output_available": bool(changed_files or result.get("tirion_meta")),
+                "diff_available": bool(changed_files),
+                "validation_outcome": str((result.get("validation") or {}).get("valid")),
+                "approval_required": bool(changed_files),
+            }
+    elif isinstance(result, dict) and action == "review":
+        review_status = str(((result.get("review") or {}).get("status")) or "completed")
+        stage_outcome = review_status
+    elif isinstance(result, dict) and action == "test":
+        tests_status = str(((result.get("tests") or {}).get("status")) or "completed")
+        stage_outcome = tests_status
+
+    record_structured_event(
+        task_id=task_id,
+        session_id=session_id,
+        workflow_run_id=str(workflow_run_id) if workflow_run_id else None,
+        repo_id=repo_id,
+        event="omega_stage_completed",
+        agent=agent,
+        stage=stage,
+        worker_pid=pid,
+        execution_mode=exec_mode,
+        started_at=started_iso,
+        completed_at=completed_iso,
+        duration_seconds=elapsed,
+        outcome=stage_outcome,
+        changed_files=changed_files,
+        tirion_outcome=tirion_info,
+        checkpoint_sequence=int(cp_seq) if isinstance(cp_seq, int) else None,
+        heartbeat_at=completed_iso,
+        log_file=log_target,
+    )
+    return result
+
+
 def main() -> int:
     if hasattr(signal, "SIGTERM"):
         signal.signal(signal.SIGTERM, _handle_termination_signal)
@@ -295,7 +462,7 @@ def main() -> int:
     action = sys.argv[1]
     try:
         payload = _read_stdin_payload()
-        result = HANDLERS[action](payload)
+        result = _execute_instrumented_stage(action, payload)
         sys.stdout.write(json.dumps(result, sort_keys=True))
         return 0
     except Exception as exc:  # noqa: BLE001

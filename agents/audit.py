@@ -6,6 +6,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from agents.platform_compat import exclusive_file_lock
+
 LOG_FILE = Path(__file__).resolve().parent.parent / "logs" / "events.jsonl"
 
 AUDIT_REDACT_PATTERNS = (
@@ -44,7 +46,23 @@ def sanitize_audit_value(value: Any, *, max_str: int = 800) -> Any:
     return sanitize_audit_value(str(value), max_str=max_str)
 
 
-def record_event(task_id: str, event: str, agent: str, details: str = "") -> None:
+def _append_audit_line(entry: dict[str, Any], *, log_file: Path | None = None) -> None:
+    target = log_file or LOG_FILE
+    target.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = target.with_suffix(".lock")
+    with exclusive_file_lock(lock_path, blocking=True), target.open("a", encoding="utf-8") as log:
+        log.write(json.dumps(entry, sort_keys=True) + "\n")
+        log.flush()
+
+
+def record_event(
+    task_id: str,
+    event: str,
+    agent: str,
+    details: str = "",
+    *,
+    log_file: Path | None = None,
+) -> None:
     """Append one structured event to the audit log."""
     entry = {
         "timestamp": datetime.now(UTC).isoformat(),
@@ -53,11 +71,7 @@ def record_event(task_id: str, event: str, agent: str, details: str = "") -> Non
         "agent": agent,
         "details": sanitize_audit_value(details, max_str=2000),
     }
-
-    LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
-
-    with LOG_FILE.open("a", encoding="utf-8") as log:
-        log.write(json.dumps(entry) + "\n")
+    _append_audit_line(entry, log_file=log_file)
 
 
 def record_structured_event(
@@ -78,9 +92,24 @@ def record_structured_event(
     human_approval_status: str | None = None,
     rollback_outcome: str | None = None,
     budget_usage: dict[str, Any] | None = None,
+    session_id: str | None = None,
+    workflow_run_id: str | None = None,
+    repo_id: str | None = None,
+    stage: str | None = None,
+    worker_pid: int | None = None,
+    execution_mode: str | None = None,
+    started_at: str | None = None,
+    completed_at: str | None = None,
+    duration_seconds: float | None = None,
+    outcome: str | None = None,
+    checkpoint_sequence: int | None = None,
+    heartbeat_at: str | None = None,
+    error_reason: str | None = None,
+    details: str | None = None,
+    log_file: Path | None = None,
 ) -> dict[str, Any]:
     """Append a sanitized Morning-Report-ready structured pipeline evidence event."""
-    payload = {
+    payload: dict[str, Any] = {
         "timestamp": datetime.now(UTC).isoformat(),
         "task_id": task_id,
         "event": event,
@@ -99,8 +128,25 @@ def record_structured_event(
         "rollback_outcome": rollback_outcome,
         "budget_usage": sanitize_audit_value(budget_usage),
     }
+    optional_fields: dict[str, Any] = {
+        "session_id": session_id,
+        "workflow_run_id": workflow_run_id,
+        "repo_id": repo_id,
+        "stage": stage,
+        "worker_pid": worker_pid,
+        "execution_mode": execution_mode,
+        "started_at": started_at,
+        "completed_at": completed_at,
+        "duration_seconds": duration_seconds,
+        "outcome": outcome,
+        "checkpoint_sequence": checkpoint_sequence,
+        "heartbeat_at": heartbeat_at,
+        "error_reason": error_reason,
+        "details": details,
+    }
+    for key, val in optional_fields.items():
+        if val is not None:
+            payload[key] = sanitize_audit_value(val, max_str=1200)
 
-    LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
-    with LOG_FILE.open("a", encoding="utf-8") as log:
-        log.write(json.dumps(payload, sort_keys=True) + "\n")
+    _append_audit_line(payload, log_file=log_file)
     return payload

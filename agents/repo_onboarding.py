@@ -43,6 +43,11 @@ DEFAULT_READ_ALLOWLIST: tuple[str, ...] = (
     "*.py",
     "pyproject.toml",
     "sonar-project.properties",
+    "Dockerfile*",
+    "compose.yaml",
+    "compose.yml",
+    "docker-compose*.yml",
+    ".github/workflows/**",
     "README.md",
 )
 
@@ -52,6 +57,8 @@ DEFAULT_WRITE_ALLOWLIST: tuple[str, ...] = (
     "dashboard/**",
     "tests/**",
     "specs/**",
+    "Dockerfile*",
+    "compose.yaml",
     "README.md",
 )
 
@@ -248,6 +255,14 @@ class PythonRepositoryAdapter(RepositoryAdapter):
                 "config_file": "sonar-project.properties"
                 if (repo_root / "sonar-project.properties").is_file()
                 else None,
+            },
+            "devops_config": {
+                "dockerfile_present": any(repo_root.glob("Dockerfile*")),
+                "compose_present": any(
+                    (repo_root / cname).is_file()
+                    for cname in ("compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml")
+                ),
+                "cicd_workflows_present": (repo_root / ".github" / "workflows").is_dir(),
             },
         }
 

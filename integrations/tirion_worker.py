@@ -3,11 +3,14 @@
 import json
 import os
 import subprocess
+import time
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
+from agents.audit import record_structured_event
 from agents.change_validator import (
     FORBIDDEN_CHANGE_PATHS,
     snapshot_approved_files,
@@ -15,6 +18,7 @@ from agents.change_validator import (
 )
 from agents.contracts import ApprovedScope, fence_untrusted_text
 from agents.platform_compat import (
+    resolve_isolated_tirion_home,
     resolve_tirion_executable,
     worker_child_env,
 )
@@ -78,6 +82,19 @@ def _stage_isolated_workspace(
         dest.write_bytes(raw_bytes)
 
 
+def _classify_worker_failure(
+    exc: subprocess.CalledProcessError,
+    meta: dict[str, Any],
+    max_model_requests: int,
+) -> str:
+    """Classify worker failure, separating model-step exhaustion from provider outage."""
+    exit_cls = str(meta.get("exit_classification") or "").lower()
+    steps = int(meta.get("model_steps") or 0)
+    if meta.get("available") and exit_cls == "incomplete" and steps >= max_model_requests:
+        return "model_request_limit_exceeded"
+    return failure_category(exc)
+
+
 def _parse_sanitized_result_json(result_file: Path) -> dict[str, Any]:
     if not result_file.is_file():
         return {"available": False, "model_steps": 0, "exit_classification": "missing"}
@@ -128,12 +145,31 @@ class IsolatedTirionWorker:
         "plus Windows restricted-token write isolation rather than a full VM."
     )
 
-    def run_task(self, request: TirionTaskRequest) -> dict[str, Any]:
+    def __init__(
+        self,
+        *,
+        tirion_home: str | Path | None = None,
+        require_isolated_tirion_home: bool = False,
+    ) -> None:
+        self.tirion_home = tirion_home
+        self.require_isolated_tirion_home = require_isolated_tirion_home
+
+    def run_task(
+        self,
+        request: TirionTaskRequest,
+        *,
+        manage_budget: bool = True,
+    ) -> dict[str, Any]:
         """Run Tirion in an isolated copy of approved files and validate resulting diffs."""
         checkpoint()
         request.validate()
 
         source_root = Path(request.scope.workspace).resolve()
+        isolated_tirion_home = resolve_isolated_tirion_home(
+            self.tirion_home,
+            require=self.require_isolated_tirion_home,
+            forbidden_roots=(source_root,),
+        )
         executable = resolve_tirion_executable()
         if not executable.is_file():
             raise FileNotFoundError(
@@ -150,12 +186,31 @@ class IsolatedTirionWorker:
             )
 
         baseline = snapshot_approved_files(source_root, request.scope.allowed_files)
-        reserve_unified(
-            "tirion",
+        log_target = source_root / "logs" / "events.jsonl"
+        record_structured_event(
             task_id=request.task_id,
             session_id=request.session_id,
-            requested_model_steps=request.max_model_requests,
+            event="tirion_task_received",
+            agent="developer",
+            stage="tirion_worker",
+            execution_mode="live_isolated",
+            approved_scope={"allowed_files": list(request.scope.allowed_files)},
+            tirion_outcome={
+                "status": "task_received",
+                "execution_mode": "live_isolated",
+                "invoked_live": True,
+                "process_state": "preparing",
+                "message": "Isolated Tirion task accepted for allowlisted workspace staging.",
+            },
+            log_file=log_target,
         )
+        if manage_budget:
+            reserve_unified(
+                "tirion",
+                task_id=request.task_id,
+                session_id=request.session_id,
+                requested_model_steps=request.max_model_requests,
+            )
 
         with (
             TemporaryDirectory(prefix="nightops-tirion-iso-") as iso_dir,
@@ -176,46 +231,158 @@ class IsolatedTirionWorker:
                 result_file=result_file,
             )
 
+            started_at_iso = datetime.now(UTC).isoformat()
+            started_mono = time.monotonic()
+            record_structured_event(
+                task_id=request.task_id,
+                session_id=request.session_id,
+                event="tirion_worker_started",
+                agent="developer",
+                stage="tirion_worker",
+                worker_pid=os.getpid(),
+                execution_mode="live_isolated",
+                started_at=started_at_iso,
+                tirion_outcome={
+                    "status": "running",
+                    "execution_mode": "live_isolated",
+                    "invoked_live": True,
+                    "process_state": "running",
+                    "max_model_requests": request.max_model_requests,
+                },
+                log_file=log_target,
+            )
             try:
                 completed = run_process(
                     command,
                     cwd=iso_root,
-                    env=worker_child_env(os.environ),
+                    env=worker_child_env(os.environ, tirion_home=isolated_tirion_home),
                     timeout=request.timeout_seconds + 15,
                     check=True,
                 )
             except subprocess.CalledProcessError as exc:
-                category = failure_category(exc)
                 meta = _parse_sanitized_result_json(result_file)
+                category = _classify_worker_failure(exc, meta, request.max_model_requests)
                 quota_marker = category if category == "rate_limited" else None
-                record_usage_outcome(
-                    "tirion",
+                completed_iso = datetime.now(UTC).isoformat()
+                elapsed_sec = round(time.monotonic() - started_mono, 3)
+                partial_validation: dict[str, Any] = {
+                    "valid": False,
+                    "rejection_reason": category,
+                    "changed_files": [],
+                    "proposed_contents": {},
+                    "diffs": {},
+                    "diff_summary": {},
+                }
+                if meta.get("exit_classification") == "incomplete":
+                    probed = validate_isolated_changes(
+                        source_root,
+                        iso_root,
+                        request.scope,
+                        baseline,
+                    )
+                    if probed.get("changed_files"):
+                        partial_validation = probed
+                        partial_validation["incomplete_provenance"] = True
+                if manage_budget:
+                    record_usage_outcome(
+                        "tirion",
+                        task_id=request.task_id,
+                        session_id=request.session_id,
+                        actual_model_requests=meta.get("model_steps", 0),
+                        outcome=f"failed:{category}",
+                        quota_error=quota_marker,
+                    )
+                has_partial_patch = bool(partial_validation.get("changed_files"))
+                record_structured_event(
                     task_id=request.task_id,
                     session_id=request.session_id,
-                    actual_model_requests=meta.get("model_steps", 0),
+                    event="tirion_worker_failed",
+                    agent="developer",
+                    stage="tirion_worker",
+                    worker_pid=os.getpid(),
+                    execution_mode="live_isolated",
+                    started_at=started_at_iso,
+                    completed_at=completed_iso,
+                    duration_seconds=elapsed_sec,
                     outcome=f"failed:{category}",
-                    quota_error=quota_marker,
+                    error_reason=category,
+                    changed_files=list(partial_validation.get("changed_files") or []),
+                    diff_summary=partial_validation.get("diff_summary"),
+                    tirion_outcome={
+                        "status": "failed",
+                        "failure_category": category,
+                        "execution_mode": "live_isolated",
+                        "invoked_live": True,
+                        "process_state": "failed",
+                        "engineering_output_available": bool(meta.get("available")),
+                        "diff_available": has_partial_patch,
+                        "validation_outcome": (
+                            "incomplete_patch_preserved"
+                            if has_partial_patch and partial_validation.get("valid")
+                            else "failed"
+                        ),
+                        "approval_required": False,
+                    },
+                    log_file=log_target,
                 )
                 return {
                     "status": "failed",
                     "failure_category": category,
                     "exit_code": exc.returncode,
+                    "worker_pid": os.getpid(),
+                    "started_at": started_at_iso,
+                    "completed_at": completed_iso,
+                    "duration_seconds": elapsed_sec,
+                    "isolated_tirion_home_bound": isolated_tirion_home is not None,
                     "tirion_meta": meta,
-                    "validation": {"valid": False, "rejection_reason": category},
+                    "validation": partial_validation,
                     "isolation_limitations": self.isolation_limitations,
                 }
             except subprocess.TimeoutExpired:
-                record_usage_outcome(
-                    "tirion",
+                completed_iso = datetime.now(UTC).isoformat()
+                elapsed_sec = round(time.monotonic() - started_mono, 3)
+                if manage_budget:
+                    record_usage_outcome(
+                        "tirion",
+                        task_id=request.task_id,
+                        session_id=request.session_id,
+                        actual_model_requests=request.max_model_requests,
+                        outcome="timed_out",
+                    )
+                record_structured_event(
                     task_id=request.task_id,
                     session_id=request.session_id,
-                    actual_model_requests=request.max_model_requests,
-                    outcome="timed_out",
+                    event="tirion_worker_failed",
+                    agent="developer",
+                    stage="tirion_worker",
+                    worker_pid=os.getpid(),
+                    execution_mode="live_isolated",
+                    started_at=started_at_iso,
+                    completed_at=completed_iso,
+                    duration_seconds=elapsed_sec,
+                    outcome="timeout",
+                    error_reason="timeout",
+                    tirion_outcome={
+                        "status": "failed",
+                        "failure_category": "timeout",
+                        "execution_mode": "live_isolated",
+                        "invoked_live": True,
+                        "process_state": "timed_out",
+                        "engineering_output_available": False,
+                        "diff_available": False,
+                        "validation_outcome": "timeout",
+                        "approval_required": False,
+                    },
+                    log_file=log_target,
                 )
                 return {
                     "status": "failed",
                     "failure_category": "timeout",
                     "exit_code": None,
+                    "worker_pid": os.getpid(),
+                    "started_at": started_at_iso,
+                    "completed_at": completed_iso,
+                    "duration_seconds": elapsed_sec,
                     "tirion_meta": {"available": False, "exit_classification": "timeout"},
                     "validation": {"valid": False, "rejection_reason": "timeout"},
                     "isolation_limitations": self.isolation_limitations,
@@ -223,13 +390,14 @@ class IsolatedTirionWorker:
 
             meta = _parse_sanitized_result_json(result_file)
             actual_steps = meta.get("model_steps", 0) or 1
-            record_usage_outcome(
-                "tirion",
-                task_id=request.task_id,
-                session_id=request.session_id,
-                actual_model_requests=actual_steps,
-                outcome=meta.get("outcome_status") or "completed",
-            )
+            if manage_budget:
+                record_usage_outcome(
+                    "tirion",
+                    task_id=request.task_id,
+                    session_id=request.session_id,
+                    actual_model_requests=actual_steps,
+                    outcome=meta.get("outcome_status") or "completed",
+                )
 
             # Never accept changes on exit code 0 alone: validate diff, scope, syntax, review
             validation = validate_isolated_changes(
@@ -238,11 +406,42 @@ class IsolatedTirionWorker:
                 request.scope,
                 baseline,
             )
+            elapsed_sec = round(time.monotonic() - started_mono, 3)
+            completed_iso = datetime.now(UTC).isoformat()
             if not validation["valid"]:
+                record_structured_event(
+                    task_id=request.task_id,
+                    session_id=request.session_id,
+                    event="tirion_worker_rejected",
+                    agent="developer",
+                    stage="tirion_worker",
+                    worker_pid=os.getpid(),
+                    execution_mode="live_isolated",
+                    started_at=started_at_iso,
+                    completed_at=completed_iso,
+                    duration_seconds=elapsed_sec,
+                    outcome="validation_rejected",
+                    error_reason=str(validation.get("rejection_reason") or "validation_rejected"),
+                    tirion_outcome={
+                        "status": "rejected",
+                        "execution_mode": "live_isolated",
+                        "invoked_live": True,
+                        "process_state": "completed",
+                        "engineering_output_available": bool(meta.get("available")),
+                        "diff_available": False,
+                        "validation_outcome": "rejected",
+                        "approval_required": False,
+                    },
+                    log_file=log_target,
+                )
                 return {
                     "status": "rejected",
                     "failure_category": "validation_rejected",
                     "exit_code": completed.returncode,
+                    "worker_pid": os.getpid(),
+                    "started_at": started_at_iso,
+                    "completed_at": completed_iso,
+                    "duration_seconds": elapsed_sec,
                     "tirion_meta": meta,
                     "validation": validation,
                     "sanitized_output": fence_untrusted_text(
@@ -274,10 +473,44 @@ class IsolatedTirionWorker:
                 )
                 staged_dir = str(stage_root)
 
+            has_changes = bool(validation["changed_files"])
+            record_structured_event(
+                task_id=request.task_id,
+                session_id=request.session_id,
+                event="tirion_worker_completed",
+                agent="developer",
+                stage="tirion_worker",
+                worker_pid=os.getpid(),
+                execution_mode="live_isolated",
+                started_at=started_at_iso,
+                completed_at=completed_iso,
+                duration_seconds=elapsed_sec,
+                outcome="implemented" if has_changes else "unchanged",
+                changed_files=list(validation["changed_files"]),
+                diff_summary=validation.get("diff_summary"),
+                human_approval_status="awaiting_approval" if has_changes else "not_required",
+                tirion_outcome={
+                    "status": "implemented" if has_changes else "unchanged",
+                    "execution_mode": "live_isolated",
+                    "invoked_live": True,
+                    "process_state": "completed",
+                    "engineering_output_available": bool(meta.get("available") or has_changes),
+                    "diff_available": has_changes,
+                    "validation_outcome": "passed",
+                    "approval_required": has_changes,
+                    "model_steps": meta.get("model_steps", 0),
+                },
+                log_file=log_target,
+            )
             return {
-                "status": "implemented" if validation["changed_files"] else "unchanged",
+                "status": "implemented" if has_changes else "unchanged",
                 "failure_category": None,
                 "exit_code": completed.returncode,
+                "worker_pid": os.getpid(),
+                "started_at": started_at_iso,
+                "completed_at": completed_iso,
+                "duration_seconds": elapsed_sec,
+                "isolated_tirion_home_bound": isolated_tirion_home is not None,
                 "tirion_meta": meta,
                 "validation": validation,
                 "staged_proposal_dir": staged_dir,

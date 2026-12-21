@@ -248,6 +248,187 @@ class TestDashboardServerAndContracts(unittest.TestCase):
         self.assertNotIn("innerHTML", js_src)
         self.assertNotIn("outerHTML", js_src)
         self.assertNotIn("insertAdjacentHTML", js_src)
+        self.assertIn("buildApiQuery", js_src)
+        self.assertIn("fetchSelectedMorningReport", js_src)
+        self.assertIn("activeMorningReport", js_src)
+
+    def test_morning_report_session_selection_historical_metrics_and_exports(self):
+        from agents.telemetry import (
+            parse_pytest_counts,
+            parse_ruff_findings,
+            record_telemetry_observation,
+        )
+
+        with TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            logs_dir = ws / "logs"
+            (logs_dir / "change-proposals").mkdir(parents=True)
+            (logs_dir / "omega-checkpoints").mkdir(parents=True)
+            (logs_dir / "ai-budget.json").write_text('{"omega": 12, "tirion": 10}', encoding="utf-8")
+
+            # Seed 3 sessions in events.jsonl:
+            # 1) legacy interrupted session-1 without telemetry observation
+            # 2) full six-hour session-2 (sess-six-hr) with historical telemetry
+            # 3) latest 180s session-3 (sess-latest)
+            events = [
+                {"timestamp": "2026-12-18T17:33:42+00:00", "task_id": "SYSTEM", "event": "scheduler_started", "agent": "orchestrator", "details": "Six-hour legacy start"},
+                {"timestamp": "2026-12-18T17:43:24+00:00", "task_id": "SYSTEM", "event": "scheduler_stopped", "agent": "orchestrator", "details": "Stopped by operator"},
+                {"timestamp": "2026-12-21T02:00:06+00:00", "task_id": "SYSTEM", "event": "scheduler_started", "agent": "orchestrator", "details": "session_id=sess-six-hr window=23400s mode=offline"},
+                {"timestamp": "2026-12-21T02:05:00+00:00", "task_id": "ENG-6H-001", "event": "discovered_task_omega_completed", "agent": "orchestrator", "outcome": "completed_investigation"},
+                {"timestamp": "2026-12-21T08:29:40+00:00", "task_id": "SYSTEM", "event": "scheduler_stopped", "agent": "orchestrator", "details": "Elapsed seconds: 23400"},
+                {"timestamp": "2026-12-21T17:27:41+00:00", "task_id": "SYSTEM", "event": "scheduler_started", "agent": "orchestrator", "details": "session_id=sess-latest window=180s mode=offline"},
+                {"timestamp": "2026-12-21T17:30:45+00:00", "task_id": "ENG-LATEST-1", "event": "discovered_task_omega_completed", "agent": "orchestrator", "outcome": "completed_investigation"},
+                {"timestamp": "2026-12-21T17:30:45+00:00", "task_id": "SYSTEM", "event": "scheduler_stopped", "agent": "orchestrator", "details": "Elapsed seconds: 180"},
+            ]
+            (logs_dir / "events.jsonl").write_text(
+                "\n".join(json.dumps(ev) for ev in events) + "\n",
+                encoding="utf-8",
+            )
+
+            task_keys = [f"ENG-6H-{idx:03d}:1" for idx in range(1, 25)]
+            (logs_dir / "sessions.json").write_text(
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "active_session_id": None,
+                        "sessions": [
+                            {
+                                "session_id": "sess-six-hr",
+                                "started_at": "2026-12-21T02:00:06.544101+00:00",
+                                "stopped_at": "2026-12-21T08:29:39.018924+00:00",
+                                "measured_active_seconds": 23372,
+                                "configured_duration_seconds": 23400,
+                                "qualifies_six_hour_window": True,
+                                "mode": "offline",
+                                "process_state": "completed",
+                                "completion_reason": "execution_window_elapsed",
+                                "tasks_attempted": 24,
+                                "tasks_completed": 24,
+                                "investigations_completed": 24,
+                                "proposals_created": 0,
+                                "verification_failures": 0,
+                                "pending_approvals": 0,
+                                "applied_changes": 0,
+                                "recorded_task_keys": task_keys,
+                            },
+                            {
+                                "session_id": "sess-latest",
+                                "started_at": "2026-12-21T17:27:41+00:00",
+                                "stopped_at": "2026-12-21T17:30:45+00:00",
+                                "measured_active_seconds": 181,
+                                "configured_duration_seconds": 180,
+                                "qualifies_six_hour_window": False,
+                                "mode": "offline",
+                                "process_state": "completed",
+                                "completion_reason": "execution_window_elapsed",
+                                "tasks_attempted": 1,
+                                "tasks_completed": 1,
+                                "investigations_completed": 1,
+                                "proposals_created": 0,
+                                "verification_failures": 0,
+                                "pending_approvals": 0,
+                                "applied_changes": 0,
+                                "recorded_task_keys": ["ENG-LATEST-1:1"],
+                            },
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            # Record historical telemetry for sess-six-hr, then newer current telemetry
+            record_telemetry_observation(
+                ws,
+                session_id="sess-six-hr",
+                mode="offline",
+                tests_summary=parse_pytest_counts("210 passed in 50.0s"),
+                ruff_summary=parse_ruff_findings("", passed=True),
+                coverage_summary={"available": True, "line_coverage": 88.78, "files": []},
+                sonar_probe={"sonar_local": {"available": True, "status": "passed", "new_measures": {"new_coverage": "81.4"}}},
+            )
+            record_telemetry_observation(
+                ws,
+                session_id="release-verify",
+                mode="offline",
+                tests_summary=parse_pytest_counts("241 passed in 73.0s"),
+                ruff_summary=parse_ruff_findings("", passed=True),
+                coverage_summary={"available": True, "line_coverage": 88.09, "files": []},
+                sonar_probe={"sonar_local": {"available": True, "status": "passed", "new_measures": {"new_coverage": "81.5"}}},
+            )
+
+            server = create_dashboard_server(port=0, workspace=ws)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                base_url = f"http://127.0.0.1:{server.server_address[1]}"
+
+                # 1) Selecting 6h session by session_key ("session-2") or session_id ("sess-six-hr")
+                for selector in ("session-2", "sess-six-hr"):
+                    with urlopen(f"{base_url}/api/morning-report?session={selector}", timeout=5) as resp:
+                        rep = json.loads(resp.read().decode("utf-8"))
+                    self.assertEqual(rep["report_scope"], "session")
+                    self.assertEqual(rep["session_overview"]["session_id"], "sess-six-hr")
+                    self.assertTrue(rep["session_overview"]["full_six_hour_completed"])
+                    self.assertEqual(rep["execution_duration"]["elapsed_seconds"], 23372)
+                    self.assertEqual(rep["execution_duration"]["configured_window_seconds"], 23400)
+                    self.assertEqual(rep["operating_mode"], "offline")
+                    self.assertEqual(rep["selected_session_counters"]["tasks_completed"], 24)
+                    self.assertEqual(rep["selected_session_counters"]["investigations_completed"], 24)
+                    self.assertEqual(rep["selected_session_counters"]["applied_changes"], 0)
+                    self.assertTrue(rep["tests_executed"]["is_historical"])
+                    self.assertEqual(rep["tests_executed"]["passed"], 210)
+                    self.assertEqual(rep["coverage_summary"]["percent"], 88.78)
+                    self.assertTrue(rep["quality_gate_results"]["is_historical"])
+                    self.assertFalse(rep["current_quality_metrics"]["is_historical"])
+                    self.assertEqual(rep["current_quality_metrics"]["tests"]["passed"], 241)
+
+                # 2) Auto-refresh snapshot with ?session preserves selected 6h Morning Report
+                with urlopen(f"{base_url}/api/snapshot?session=session-2", timeout=5) as resp:
+                    snap = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(snap["selected_session_id"], "sess-six-hr")
+                self.assertEqual(snap["morning_report"]["session_overview"]["session_id"], "sess-six-hr")
+                self.assertEqual(snap["morning_report"]["selected_session_counters"]["tasks_completed"], 24)
+
+                # 3) Markdown & CSV exports honor ?session=session-2
+                with urlopen(f"{base_url}/api/morning-report?format=markdown&session=session-2", timeout=5) as resp:
+                    md = resp.read().decode("utf-8")
+                self.assertIn("sess-six-hr", md)
+                self.assertIn("23372", md)
+                self.assertIn("Completed Tasks Count:** 24", md)
+                with urlopen(f"{base_url}/api/morning-report?format=csv&session=session-2", timeout=5) as resp:
+                    csv_text = resp.read().decode("utf-8")
+                self.assertIn("sess-six-hr", csv_text)
+                self.assertIn("completed=24", csv_text)
+                self.assertIn("investigations=24", csv_text)
+
+                # 4) Legacy unobserved session ("session-1") stays explicitly unavailable for quality
+                with urlopen(f"{base_url}/api/morning-report?session=session-1", timeout=5) as resp:
+                    leg = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(leg["tests_executed"]["status"], "unavailable")
+                self.assertIsNone(leg["coverage_summary"]["percent"])
+                self.assertEqual(leg["quality_gate_results"]["status"], "unavailable")
+                self.assertEqual(leg["current_quality_metrics"]["tests"]["passed"], 241)
+
+                # 5) Latest session & "all" aggregate mode behave cleanly
+                with urlopen(f"{base_url}/api/morning-report?session=session-3", timeout=5) as resp:
+                    lat = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(lat["session_overview"]["session_id"], "sess-latest")
+                self.assertFalse(lat["session_overview"]["full_six_hour_completed"])
+                with urlopen(f"{base_url}/api/morning-report?session=all", timeout=5) as resp:
+                    all_rep = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(all_rep["report_scope"], "all_recorded")
+
+                # 6) Invalid and unknown session selectors reject fail-closed
+                with self.assertRaises(HTTPError) as bad_ctx:
+                    urlopen(f"{base_url}/api/morning-report?session=../bad", timeout=5)
+                self.assertEqual(bad_ctx.exception.code, 400)
+                with self.assertRaises(HTTPError) as nf_ctx:
+                    urlopen(f"{base_url}/api/morning-report?session=sess-does-not-exist", timeout=5)
+                self.assertEqual(nf_ctx.exception.code, 404)
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=3)
 
 
 if __name__ == "__main__":

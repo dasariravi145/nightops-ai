@@ -298,6 +298,21 @@ def _run_default_isolated_checks(
     }
 
 
+def _current_git_revision(repo_root: Path) -> str | None:
+    try:
+        proc = run_process(
+            ["git", "-C", str(repo_root), "rev-parse", "HEAD"],
+            cwd=repo_root,
+            timeout=10,
+            check=False,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            return proc.stdout.strip()[:16]
+    except (OSError, ValueError, RuntimeError):
+        pass
+    return None
+
+
 def verify_and_create_proposal(
     *,
     task: dict[str, Any],
@@ -305,6 +320,11 @@ def verify_and_create_proposal(
     session_id: str,
     proposed_contents: dict[str, str] | None = None,
     generation_mode: str = "deterministic_safe",
+    remediation_source: str | None = None,
+    workflow_run_id: str | None = None,
+    finding_id: str | None = None,
+    tirion_session_id: str | None = None,
+    source_revision: str | None = None,
     isolated_checker: Any = None,
     proposals_dir: Path | None = None,
     index_file: Path | None = None,
@@ -426,6 +446,10 @@ def verify_and_create_proposal(
         }
 
     now = _utc_now()
+    resolved_revision = source_revision or task.get("baseline_commit") or _current_git_revision(repo_root)
+    finding_refs = list(task.get("finding_references") or [])
+    primary_finding_id = finding_id or (finding_refs[0] if finding_refs else None)
+    eff_remediation_source = remediation_source or generation_mode
     manifest_sha256 = compute_manifest_sha256(
         proposal_id=proposal_id,
         repo_id=repo_id,
@@ -438,8 +462,13 @@ def verify_and_create_proposal(
         "task_id": task_id,
         "repo_id": repo_id,
         "session_id": session_id,
+        "workflow_run_id": workflow_run_id,
+        "tirion_session_id": tirion_session_id,
+        "finding_id": primary_finding_id,
+        "remediation_source": eff_remediation_source,
+        "source_revision": resolved_revision,
         "objective": task.get("objective"),
-        "finding_references": list(task.get("finding_references") or []),
+        "finding_references": finding_refs,
         "risk_classification": task.get("risk_classification"),
         "generation_mode": generation_mode,
         "status": status,

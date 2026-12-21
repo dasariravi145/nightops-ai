@@ -41,6 +41,12 @@ def failure_category(exc):
     message = ((exc.stderr or "") + "\n" + (exc.stdout or "")).lower()
 
     categories = {
+        "model_request_limit_exceeded": (
+            "max-model-requests",
+            "max_model_requests",
+            "model request limit",
+            "model_request_limit",
+        ),
         "rate_limited": ("429", "rate limit", "resource_exhausted"),
         "authentication": ("401", "403", "unauthorized", "invalid api key"),
         "service_unavailable": ("502", "503", "overloaded", "unavailable"),

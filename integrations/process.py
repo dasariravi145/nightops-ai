@@ -23,6 +23,7 @@ _NODE_BASENAMES = frozenset({"node", "node.exe"})
 _TIRION_BASENAMES = frozenset({"tirion", "tirion.exe"})
 _OMEGA_BASENAMES = frozenset({"omega", "omega.exe"})
 _PYSONAR_BASENAMES = frozenset({"pysonar", "pysonar.exe"})
+_DOCKER_BASENAMES = frozenset({"docker", "docker.exe"})
 
 _COV_MODULE_RE = re.compile(r"^[A-Za-z0-9_.]+$")
 _RUFF_SELECT_RE = re.compile(r"^[A-Za-z0-9_,]+$")
@@ -213,6 +214,8 @@ def _validate_node_command(args: list[str], exe: str) -> list[str]:
             "--python",
             "--approved-file",
             "--checkpoint",
+            "--session-id",
+            "--repo-id",
         }:
             raise PermissionError(f"Disallowed Node workflow flag: {flag!r}")
         idx += 1
@@ -221,8 +224,10 @@ def _validate_node_command(args: list[str], exe: str) -> list[str]:
         val = _ensure_safe_arg(args[idx])
         if flag == "--mode" and val not in {"dry-run", "live", "resume"}:
             raise ValueError("Unsupported workflow mode argument.")
-        if flag == "--task-id" and (not _TASK_OR_ID_RE.fullmatch(val) or val.startswith("-")):
-            raise PermissionError("Unsafe task-id passed to Omega workflow.")
+        if flag in {"--task-id", "--session-id", "--repo-id"} and (
+            not _TASK_OR_ID_RE.fullmatch(val) or val.startswith("-")
+        ):
+            raise PermissionError(f"Unsafe {flag} passed to Omega workflow.")
         if flag == "--python":
             _validate_non_flag_path(val)
             try:
@@ -342,6 +347,20 @@ def _validate_omega_command(args: list[str], exe: str) -> list[str]:
     return validated
 
 
+def _validate_docker_command(args: list[str], exe: str) -> list[str]:
+    clean = [_ensure_safe_arg(a) for a in args]
+    if clean == ["--version"]:
+        return [exe, "--version"]
+    if len(clean) == 5 and clean[0] == "compose" and clean[1] == "-f" and clean[3:] == ["config", "--quiet"]:
+        compose_file = _validate_non_flag_path(clean[2])
+        if not compose_file.endswith((".yml", ".yaml")):
+            raise PermissionError("Compose file argument must be a .yml or .yaml file.")
+        return [exe, "compose", "-f", compose_file, "config", "--quiet"]
+    raise PermissionError(
+        "Only read-only docker --version and docker compose -f <file> config --quiet are permitted."
+    )
+
+
 def _is_bare_name(exe: str) -> bool:
     return "/" not in exe and "\\" not in exe
 
@@ -419,6 +438,9 @@ def _validate_command(command: object) -> list[str]:
     if base in _OMEGA_BASENAMES:
         trusted_omega = _resolve_trusted_system_bin(exe, _OMEGA_BASENAMES, "omega")
         return _validate_omega_command(tail, trusted_omega)
+    if base in _DOCKER_BASENAMES:
+        trusted_docker = _resolve_trusted_system_bin(exe, _DOCKER_BASENAMES, "docker")
+        return _validate_docker_command(tail, trusted_docker)
     if base in _PYSONAR_BASENAMES and not tail:
         return [_resolve_trusted_system_bin(exe, _PYSONAR_BASENAMES, "pysonar")]
     raise PermissionError(f"Unauthorized executable for run_process: {base!r}")

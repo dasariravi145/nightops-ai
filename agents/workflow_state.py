@@ -70,7 +70,7 @@ def _legacy_status_for(status: str) -> str:
 def compute_integrity_sha256(payload: dict[str, Any]) -> str:
     """Compute canonical SHA-256 checksum excluding top-level integrity fields."""
     body = {k: v for k, v in payload.items() if k not in {"integrity_sha256", "integritySha256"}}
-    canonical = json.dumps(body, sort_keys=True, separators=(",", ":"))
+    canonical = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
@@ -475,6 +475,65 @@ class WorkflowStateStore:
                     "details": idempotency_key,
                 }
             )
+            session.events = session.events[-50:]
+            session.updated_at = now
+            session.validate()
+            data["sessions"][task_id] = session.to_dict()
+            self._write_unlocked(data)
+            self._sync_legacy(task_id, session.status)
+            return session
+
+    def mark_stage_started(
+        self,
+        task_id: str,
+        stage: str,
+        *,
+        agent: str = "orchestrator",
+        worker_pid: int | None = None,
+        execution_mode: str | None = None,
+        omega_run_id: str | None = None,
+        checkpoint_sequence: int | None = None,
+    ) -> WorkflowSessionState | None:
+        """Record intermediate active stage start without marking completion prematurely."""
+        control_checkpoint()
+        with exclusive_file_lock(self.lock_file, blocking=True):
+            data = self._read_unlocked()
+            raw = data["sessions"].get(task_id)
+            if raw is None:
+                return None
+            session = WorkflowSessionState.from_dict(raw, verify_integrity=True)
+            if session.status in {"completed", "failed", "blocked"} or stage in session.completed_stages:
+                return session
+
+            now = _utc_now()
+            session.status = "running"
+            session.current_stage = stage
+            if omega_run_id is not None:
+                session.omega_run_id = omega_run_id
+            if checkpoint_sequence is not None and checkpoint_sequence > session.checkpoint_sequence:
+                session.checkpoint_sequence = checkpoint_sequence
+
+            prev_outcome = session.stage_outcomes.get(stage)
+            existing = dict(prev_outcome) if isinstance(prev_outcome, dict) else {}
+            session.stage_outcomes[stage] = {
+                **existing,
+                "status": "running",
+                "agent": agent,
+                "started_at": existing.get("started_at") or now,
+                "updated_at": now,
+                "worker_pid": worker_pid,
+                "execution_mode": execution_mode,
+            }
+            session.events.append(
+                {
+                    "timestamp": now,
+                    "stage": stage,
+                    "agent": agent,
+                    "event": "stage_started",
+                    "details": f"pid={worker_pid}" if worker_pid else "started",
+                }
+            )
+            session.events = session.events[-50:]
             session.updated_at = now
             session.validate()
             data["sessions"][task_id] = session.to_dict()

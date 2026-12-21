@@ -301,7 +301,13 @@ def _select_omega_task(workspace: Path) -> tuple[str, str, tuple[str, ...]] | No
     return "OMEGA-SESSION", "Autonomous repository health and security verification", ()
 
 
-def _run_omega_coordination_cycle(workspace: Path, *, mode: str, authorize_live: bool) -> dict:
+def _run_omega_coordination_cycle(
+    workspace: Path,
+    *,
+    mode: str,
+    authorize_live: bool,
+    session_id: str | None = None,
+) -> dict:
     runtime = inspect_omega_runtime()
     if not runtime["ready"]:
         record_event(
@@ -315,6 +321,15 @@ def _run_omega_coordination_cycle(workspace: Path, *, mode: str, authorize_live:
     discovered_task = _select_discovered_backlog_task(workspace)
     if discovered_task is not None:
         tid = str(discovered_task["task_id"])
+        if session_id:
+            update_session_heartbeat(
+                session_id=session_id,
+                workspace=workspace,
+                current_task_id=tid,
+                current_stage="omega_coordination",
+                current_agent="orchestrator",
+                current_operation=f"running:{tid}",
+            )
         try:
             omega_mode = "live" if mode == "live" else "dry-run"
             res = run_discovered_task_through_omega(
@@ -322,6 +337,7 @@ def _run_omega_coordination_cycle(workspace: Path, *, mode: str, authorize_live:
                 workspace=workspace,
                 mode=omega_mode,
                 prepare_proposal=True,
+                scheduler_session_id=session_id,
             )
             outcome = _classify_omega_task_outcome(res)
             attempt_no = _update_backlog_task_outcome(
@@ -381,6 +397,7 @@ def _run_omega_coordination_cycle(workspace: Path, *, mode: str, authorize_live:
         workspace=workspace,
         checkpoint_path=str(cp_path) if cp_path.is_file() else None,
         authorize_live=authorize_live,
+        scheduler_session_id=session_id,
     )
     record_event(
         task_id,
@@ -493,6 +510,7 @@ def run_session(
                         target_ws,
                         mode=mode,
                         authorize_live=authorize_live,
+                        session_id=active_session_id,
                     )
                     if isinstance(omega_res, dict) and omega_res.get("discovered_task_id"):
                         c_map = dict(omega_res.get("counters") or {})

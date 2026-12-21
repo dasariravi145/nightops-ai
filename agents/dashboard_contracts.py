@@ -9,9 +9,14 @@ from typing import Any
 
 from agents.audit import sanitize_audit_value
 from agents.contracts import fence_untrusted_text
+from agents.recovery_telemetry import (
+    RECOVERY_LIFECYCLE_STATES,
+    is_verified_native_omega_recovery,
+    load_recovery_telemetry,
+)
 from agents.repo_onboarding import get_active_repository
 from agents.safety import _is_link_or_reparse
-from agents.session_accounting import summarize_recorded_sessions
+from agents.session_accounting import _is_pid_running, summarize_recorded_sessions
 from agents.telemetry import (
     collect_host_resources,
     load_telemetry,
@@ -38,6 +43,21 @@ from integrations.sonar import (
 MAX_RECENT_EVENTS = 200
 MAX_PROPOSALS = 50
 MAX_QUEUE_ITEMS = 100
+_SESSION_SELECTOR_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
+
+
+def validate_session_selector(raw: str | None) -> str | None:
+    """Validate optional session selector string, treating None/empty/'all' as aggregate mode."""
+    if raw is None:
+        return None
+    cleaned = str(raw).strip()
+    if not cleaned or cleaned.lower() == "all":
+        return None
+    if "\x00" in cleaned or ".." in cleaned or "/" in cleaned or "\\" in cleaned:
+        raise ValueError("Invalid session selector characters.")
+    if not _SESSION_SELECTOR_RE.fullmatch(cleaned):
+        raise ValueError("Session selector must match safe identifier characters.")
+    return cleaned
 CONFIGURED_WINDOW_SECONDS = 6 * 60 * 60
 
 AGENT_DEFINITIONS = (
@@ -740,8 +760,10 @@ def build_command_center_snapshot(
     workspace: Path,
     *,
     preview_demo: bool = False,
+    session_id: str | None = None,
 ) -> dict[str, Any]:
     """Build complete sanitized Command Center state from real runtime evidence."""
+    selected_selector = validate_session_selector(session_id)
     if preview_demo:
         return build_demo_preview_fixture()
 
@@ -757,6 +779,8 @@ def build_command_center_snapshot(
     health_ev = base.pop("_health_event", None)
 
     checkpoints = _load_checkpoints_summary(ws)
+    live_omega_states = _load_live_omega_states(ws)
+    recovery_telemetry = load_recovery_telemetry(ws)
     tx_status = _resolve_tx_status(ws)
     queue_items = _load_queue_items(ws)
     stop_active = bool(base["session_status"]["emergency_stop_active"])
@@ -766,6 +790,8 @@ def build_command_center_snapshot(
         or events
         or proposals
         or checkpoints["latest"]
+        or live_omega_states
+        or recovery_telemetry.get("exists")
         or telemetry.get("exists")
         or tx_status["tx_journal_present"]
         or tx_status["legacy_rollback_present"]
@@ -782,6 +808,10 @@ def build_command_center_snapshot(
         stop_active=stop_active,
         runtime_evidence_exists=runtime_evidence_exists,
     )
+    if overall_state not in {"recovery_required", "cancelled"} and any(
+        item.get("status") == "running" for item in live_omega_states.values()
+    ):
+        overall_state = "running"
 
     recorded_sessions = summarize_recorded_sessions(ws)
     sessions_catalog = summarize_historical_sessions(ws)
@@ -791,6 +821,8 @@ def build_command_center_snapshot(
         overall_state,
         recorded_sessions=recorded_sessions,
         historical_sessions=sessions_catalog,
+        live_omega_states=live_omega_states,
+        budget_snapshot=base["ai_usage"],
     )
     eng_intel = _load_engineering_intelligence(ws, proposals)
     tasks_view = _build_tasks_view(
@@ -799,9 +831,15 @@ def build_command_center_snapshot(
         queue_items,
         events,
         backlog_tasks=eng_intel["backlog_tasks"],
+        live_omega_states=live_omega_states,
     )
     agents_view = _build_agents_view(
-        sessions, events, proposals, overall_state, checkpoints=checkpoints
+        sessions,
+        events,
+        proposals,
+        overall_state,
+        checkpoints=checkpoints,
+        live_omega_states=live_omega_states,
     )
     security_quality = _build_security_and_quality_view(
         ws,
@@ -812,6 +850,7 @@ def build_command_center_snapshot(
         telemetry=telemetry,
         health_ev=health_ev,
         runtime_evidence_exists=runtime_evidence_exists,
+        findings=eng_intel.get("findings") or [],
     )
     recovery_center = _build_recovery_center_view(
         sessions,
@@ -819,6 +858,7 @@ def build_command_center_snapshot(
         tx_status,
         recovery_events,
         historical_sessions=sessions_catalog,
+        recovery_telemetry=recovery_telemetry,
     )
     # Enrich pre-ledger baseline model_requests honesty (never present unknown historical calls as 0)
     enriched_providers: dict[str, Any] = {}
@@ -896,6 +936,7 @@ def build_command_center_snapshot(
 
     morning_report = build_morning_report_document(
         ws,
+        session_id=selected_selector,
         snapshot_parts={
             "overall_state": overall_state,
             "session": session_meta,
@@ -909,6 +950,9 @@ def build_command_center_snapshot(
             "workload_findings": workload_findings,
             "engineering_intelligence": eng_intel,
             "telemetry_provenance": telemetry_provenance,
+            "telemetry": telemetry,
+            "sessions_catalog": sessions_catalog,
+            "sessions_ledger": recorded_sessions,
             "is_demo_preview": False,
         },
     )
@@ -919,6 +963,7 @@ def build_command_center_snapshot(
         "is_demo_preview": False,
         "runtime_evidence_available": runtime_evidence_exists,
         "overall_state": overall_state,
+        "selected_session_id": (morning_report.get("session_overview") or {}).get("session_id"),
         "workspace_context": {
             "name": ws.name or "nightops-ai",
             "mode": base["ai_usage"].get("operating_mode", "not_initialized"),
@@ -963,6 +1008,15 @@ def build_command_center_snapshot(
             "telemetry_last_updated": telemetry.get("last_updated"),
             "telemetry_observation_count": len(observations),
             "telemetry_provenance": telemetry_provenance,
+            "active_agent": session_meta.get("current_agent"),
+            "current_task_id": session_meta.get("current_task_id"),
+            "current_operation": session_meta.get("current_operation"),
+            "last_heartbeat": session_meta.get("last_heartbeat"),
+            "live_worker_pid": session_meta.get("worker_pid"),
+            "recovery_verified": (
+                recovery_center.get("verification_tiers", {}).get("live_omega_native_recovery")
+                == "verified_offline_omega_sdk"
+            ),
         },
         "telemetry_history": observations,
         "workload_findings": workload_findings,
@@ -980,6 +1034,8 @@ def build_command_center_snapshot(
             "tx_corrupt": tx_status["corrupt"],
             "tx_error": tx_status["error"],
             "budget_corrupt": base["ai_usage"].get("corrupt", False),
+            "recovery_telemetry_corrupt": bool(recovery_telemetry.get("corrupt")),
+            "recovery_telemetry_error": recovery_telemetry.get("error"),
         },
     }
 
@@ -1105,6 +1161,34 @@ def _load_engineering_intelligence(
     }
 
 
+def _load_live_omega_states(ws: Path) -> dict[str, dict[str, Any]]:
+    """Load bounded per-task real-time Omega runtime telemetry without trusting dead PIDs as live."""
+    cp_dir = ws / "logs" / "omega-checkpoints"
+    if not cp_dir.is_dir() or _is_link_or_reparse(cp_dir):
+        return {}
+    states: dict[str, dict[str, Any]] = {}
+    for path in sorted(cp_dir.glob("*.live.json"))[:40]:
+        if _is_link_or_reparse(path) or not path.is_file():
+            continue
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(raw, dict):
+            continue
+        tid = str(raw.get("taskId") or "")
+        if not tid:
+            continue
+        status = str(raw.get("status") or "unknown")
+        worker_pid = raw.get("workerPid")
+        if status == "running" and isinstance(worker_pid, int) and not _is_pid_running(worker_pid):
+            status = "interrupted"
+        clean = sanitize_audit_value(raw, max_str=300)
+        clean["status"] = status
+        states[tid] = clean
+    return states
+
+
 def _build_session_metadata(
     sessions: dict[str, dict[str, Any]],
     events: list[dict[str, Any]],
@@ -1112,21 +1196,68 @@ def _build_session_metadata(
     *,
     recorded_sessions: dict[str, Any] | None = None,
     historical_sessions: list[dict[str, Any]] | None = None,
+    live_omega_states: dict[str, dict[str, Any]] | None = None,
+    budget_snapshot: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    live_items = list((live_omega_states or {}).values())
+    active_live = next((item for item in live_items if item.get("status") == "running"), None)
+    latest_live = max(
+        live_items,
+        key=lambda item: str(item.get("updatedAt") or ""),
+        default=None,
+    )
+    latest_ev = events[-1] if events else None
     rec = recorded_sessions or {}
     if rec.get("has_sessions_ledger") and isinstance(rec.get("latest_session"), dict):
         active_or_latest = rec.get("active_session") or rec["latest_session"]
-        is_running = bool(rec.get("scheduler_running"))
+        is_running = bool(rec.get("scheduler_running")) or active_live is not None
+        exec_mode = (
+            (active_live or {}).get("executionMode")
+            or ("live" if active_or_latest.get("mode") == "live" else "offline_deterministic")
+        )
         return {
             "session_id": active_or_latest.get("session_id"),
             "workflow_id": DEFAULT_WORKFLOW_ID,
             "workflow_version": DEFAULT_WORKFLOW_VERSION,
+            "workflow_run_id": (active_live or latest_live or {}).get("workflowRunId"),
+            "checkpoint_sequence": (active_live or latest_live or {}).get("checkpointSequence"),
             "status": "running" if is_running else overall_state,
-            "scheduler_running": is_running,
-            "process_state": active_or_latest.get("process_state"),
+            "scheduler_running": bool(rec.get("scheduler_running")),
+            "worker_running": active_live is not None,
+            "process_state": "running" if active_live is not None else active_or_latest.get("process_state"),
             "completion_reason": active_or_latest.get("completion_reason"),
+            "execution_mode": exec_mode,
+            "current_task_id": (
+                (active_live or {}).get("taskId")
+                or active_or_latest.get("current_task_id")
+                or (latest_ev.get("task_id") if latest_ev and is_running else None)
+            ),
+            "current_agent": (
+                (active_live or {}).get("currentAgent")
+                or active_or_latest.get("current_agent")
+                or (latest_ev.get("agent") if latest_ev and is_running else None)
+            ),
+            "current_stage": (
+                (active_live or {}).get("currentStage")
+                or active_or_latest.get("current_stage")
+            ),
+            "current_operation": (
+                f"{active_live.get('currentStage')} ({active_live.get('currentNodeId')})"
+                if active_live
+                else active_or_latest.get("current_operation")
+            ),
+            "worker_pid": (active_live or {}).get("workerPid") or active_or_latest.get("worker_pid"),
             "started_at": active_or_latest.get("started_at"),
-            "updated_at": active_or_latest.get("stopped_at") or active_or_latest.get("last_heartbeat"),
+            "last_heartbeat": (
+                (active_live or {}).get("updatedAt")
+                or active_or_latest.get("last_heartbeat")
+                or active_or_latest.get("stopped_at")
+            ),
+            "updated_at": (
+                (active_live or {}).get("updatedAt")
+                or active_or_latest.get("stopped_at")
+                or active_or_latest.get("last_heartbeat")
+            ),
             "elapsed_seconds": int(active_or_latest.get("measured_active_seconds") or 0),
             "aggregate_elapsed_seconds": int(rec.get("aggregate_measured_seconds") or 0),
             "configured_window_seconds": int(
@@ -1134,7 +1265,28 @@ def _build_session_metadata(
             ),
             "session_count": int(rec.get("session_count") or 1),
             "is_historical": not is_running,
+            "operating_mode": (budget_snapshot or {}).get("operating_mode"),
         }
+
+    live_overlay: dict[str, Any] = {
+        "worker_running": active_live is not None,
+        "workflow_run_id": (active_live or latest_live or {}).get("workflowRunId"),
+        "checkpoint_sequence": (active_live or latest_live or {}).get("checkpointSequence"),
+        "execution_mode": (
+            (active_live or latest_live or {}).get("executionMode")
+            or (budget_snapshot or {}).get("operating_mode")
+        ),
+        "current_task_id": (active_live or {}).get("taskId"),
+        "current_agent": (active_live or {}).get("currentAgent"),
+        "current_stage": (active_live or {}).get("currentStage"),
+        "current_operation": (
+            f"{active_live.get('currentStage')} ({active_live.get('currentNodeId')})"
+            if active_live
+            else None
+        ),
+        "worker_pid": (active_live or {}).get("workerPid"),
+        "last_heartbeat": (active_live or latest_live or {}).get("updatedAt"),
+    }
 
     if historical_sessions:
         latest_hist = historical_sessions[-1]
@@ -1144,38 +1296,44 @@ def _build_session_metadata(
             if isinstance(s.get("duration_seconds"), (int, float))
         )
         return {
+            **live_overlay,
             "session_id": latest_hist.get("session_key"),
             "workflow_id": DEFAULT_WORKFLOW_ID,
             "workflow_version": DEFAULT_WORKFLOW_VERSION,
             "status": overall_state,
             "scheduler_running": False,
-            "process_state": "interrupted" if latest_hist.get("interrupted") else "completed",
+            "process_state": (
+                "running"
+                if active_live is not None
+                else ("interrupted" if latest_hist.get("interrupted") else "completed")
+            ),
             "completion_reason": "unexpected_interruption"
             if latest_hist.get("interrupted")
             else "execution_window_elapsed",
             "started_at": latest_hist.get("started_at"),
-            "updated_at": latest_hist.get("ended_at"),
+            "updated_at": live_overlay["last_heartbeat"] or latest_hist.get("ended_at"),
             "elapsed_seconds": latest_hist.get("duration_seconds") or 0,
             "aggregate_elapsed_seconds": agg,
             "configured_window_seconds": CONFIGURED_WINDOW_SECONDS,
             "session_count": len(historical_sessions),
-            "is_historical": True,
+            "is_historical": active_live is None,
         }
 
     if not sessions and not events:
         return {
-            "session_id": None,
+            **live_overlay,
+            "session_id": (active_live or {}).get("sessionId"),
             "workflow_id": DEFAULT_WORKFLOW_ID,
             "workflow_version": DEFAULT_WORKFLOW_VERSION,
             "status": overall_state,
             "scheduler_running": False,
-            "process_state": "idle",
-            "started_at": None,
-            "updated_at": None,
+            "process_state": "running" if active_live is not None else "idle",
+            "started_at": (active_live or {}).get("startedAt"),
+            "updated_at": live_overlay["last_heartbeat"],
             "elapsed_seconds": None,
             "aggregate_elapsed_seconds": 0,
             "configured_window_seconds": CONFIGURED_WINDOW_SECONDS,
-            "session_count": 0,
+            "session_count": 1 if active_live is not None else 0,
             "is_historical": False,
         }
 
@@ -1193,14 +1351,15 @@ def _build_session_metadata(
         else None
     )
     return {
+        **live_overlay,
         "session_id": latest.get("session_id"),
         "workflow_id": latest.get("workflow_id", DEFAULT_WORKFLOW_ID),
         "workflow_version": latest.get("workflow_version", DEFAULT_WORKFLOW_VERSION),
         "status": overall_state,
         "scheduler_running": latest.get("status") == "running",
-        "process_state": latest.get("status") or "idle",
+        "process_state": "running" if active_live is not None else (latest.get("status") or "idle"),
         "started_at": started_dt.isoformat() if started_dt else None,
-        "updated_at": ended_dt.isoformat() if ended_dt else None,
+        "updated_at": live_overlay["last_heartbeat"] or (ended_dt.isoformat() if ended_dt else None),
         "elapsed_seconds": elapsed,
         "aggregate_elapsed_seconds": elapsed or 0,
         "configured_window_seconds": CONFIGURED_WINDOW_SECONDS,
@@ -1216,6 +1375,7 @@ def _build_agents_view(
     overall_state: str,
     *,
     checkpoints: dict[str, Any] | None = None,
+    live_omega_states: dict[str, dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     handoffs_by_agent: dict[str, list[dict[str, Any]]] = {
         defn["id"]: [] for defn in AGENT_DEFINITIONS
@@ -1243,6 +1403,19 @@ def _build_agents_view(
         default={},
     )
     latest_cp = (checkpoints or {}).get("latest") or {}
+    live_items = list((live_omega_states or {}).values())
+    active_live = next((item for item in live_items if item.get("status") == "running"), None)
+    interrupted_live = next((item for item in live_items if item.get("status") == "interrupted"), None)
+    latest_tirion_ev = next(
+        (
+            ev
+            for ev in reversed(events)
+            if ev.get("tirion_outcome")
+            or ev.get("stage") == "tirion_worker"
+            or "tirion" in str(ev.get("event") or "").lower()
+        ),
+        None,
+    )
 
     nodes: list[dict[str, Any]] = []
     for defn in AGENT_DEFINITIONS:
@@ -1252,7 +1425,11 @@ def _build_agents_view(
         latest_ev = ag_events[-1] if ag_events else None
 
         status = "standby"
-        if overall_state == "not_started":
+        if active_live and active_live.get("currentAgent") == ag_id:
+            status = "running"
+        elif interrupted_live and interrupted_live.get("currentAgent") == ag_id:
+            status = "interrupted"
+        elif overall_state == "not_started":
             status = "not_started"
         elif any(
             s.get("status") == "running" and s.get("current_stage")
@@ -1261,9 +1438,12 @@ def _build_agents_view(
             status = "running"
         elif latest_ev:
             ev_name = str(latest_ev.get("event") or "")
-            if "fail" in ev_name or "error" in ev_name:
+            ev_outcome = str(latest_ev.get("outcome") or "")
+            if ev_name == "omega_stage_started" and ev_outcome == "running":
+                status = "running"
+            elif "fail" in ev_name or "error" in ev_name or ev_outcome == "failed":
                 status = "failed"
-            elif "skipped" in ev_name:
+            elif "skipped" in ev_name or "skipped" in ev_outcome:
                 status = "skipped"
             elif "blocked" in ev_name:
                 status = "blocked"
@@ -1273,14 +1453,44 @@ def _build_agents_view(
                 status = "waiting"
 
         extra_ref = None
+        tirion_telemetry: dict[str, Any] | None = None
         if ag_id == "developer":
             extra_ref = (
                 "Historical Tirion evidence preserved: sess_456a6869b7c841a3 (contracts.py), "
                 "sess_32d3832398b0bb1e (issue_prioritizer.py, partial)"
             )
+            t_out = (latest_tirion_ev or {}).get("tirion_outcome") or {}
+            if t_out:
+                tirion_telemetry = {
+                    "task_id": latest_tirion_ev.get("task_id"),
+                    "timestamp": latest_tirion_ev.get("timestamp"),
+                    "execution_mode": t_out.get("execution_mode")
+                    or latest_tirion_ev.get("execution_mode")
+                    or "offline_deterministic",
+                    "status": t_out.get("status") or latest_tirion_ev.get("outcome"),
+                    "invoked_live": bool(t_out.get("invoked_live")),
+                    "message": (
+                        t_out.get("message")
+                        or (
+                            "Live Tirion invocation skipped — offline execution mode."
+                            if not t_out.get("invoked_live")
+                            else "Live Tirion worker executed in isolated staging workspace."
+                        )
+                    ),
+                    "worker_pid": latest_tirion_ev.get("worker_pid"),
+                    "diff_available": bool(t_out.get("diff_available")),
+                    "approval_required": bool(t_out.get("approval_required")),
+                }
+            elif overall_state != "not_started":
+                tirion_telemetry = {
+                    "status": "skipped_live_tirion",
+                    "execution_mode": "offline_deterministic",
+                    "invoked_live": False,
+                    "message": "Live Tirion invocation skipped — offline execution mode.",
+                }
 
-        stage_duration = None
-        if latest_ev and isinstance(latest_ev.get("details"), str) and latest_ev["details"].startswith("{"):
+        stage_duration = (latest_ev or {}).get("duration_seconds")
+        if stage_duration is None and latest_ev and isinstance(latest_ev.get("details"), str) and latest_ev["details"].startswith("{"):
             try:
                 parsed_det = json.loads(latest_ev["details"])
                 if isinstance(parsed_det, dict) and parsed_det.get("elapsed_seconds") is not None:
@@ -1288,23 +1498,61 @@ def _build_agents_view(
             except json.JSONDecodeError:
                 pass
 
+        is_live_agent = bool(active_live and active_live.get("currentAgent") == ag_id)
+        exec_mode = (
+            active_live.get("executionMode")
+            if is_live_agent
+            else (
+                (latest_ev or {}).get("execution_mode")
+                or (
+                    "offline_deterministic"
+                    if overall_state in {"waiting", "degraded_deterministic", "completed"}
+                    else overall_state
+                )
+            )
+        )
         nodes.append(
             {
                 **defn,
                 "status": status,
-                "execution_mode": (
-                    "offline_deterministic"
-                    if overall_state in {"waiting", "degraded_deterministic", "completed"}
-                    else overall_state
+                "execution_mode": exec_mode,
+                "current_stage": (
+                    active_live.get("currentStage")
+                    if is_live_agent
+                    else (latest_ev.get("stage") if latest_ev else None)
                 ),
-                "sanitized_task": latest_ev.get("task_id") if latest_ev else None,
-                "last_activity": latest_ev.get("timestamp") if latest_ev else None,
+                "worker_pid": (
+                    active_live.get("workerPid")
+                    if is_live_agent
+                    else (latest_ev.get("worker_pid") if latest_ev else None)
+                ),
+                "started_at": (latest_ev.get("started_at") if latest_ev else None),
+                "completed_at": (latest_ev.get("completed_at") if latest_ev else None),
+                "sanitized_task": (
+                    active_live.get("taskId")
+                    if is_live_agent
+                    else (latest_ev.get("task_id") if latest_ev else None)
+                ),
+                "last_activity": (
+                    active_live.get("updatedAt")
+                    if is_live_agent
+                    else (latest_ev.get("timestamp") if latest_ev else None)
+                ),
                 "stage_duration_seconds": stage_duration,
-                "workflow_run_id": latest_cp.get("workflow_run_id") or latest_sess.get("omega_run_id"),
+                "workflow_run_id": (
+                    (active_live or {}).get("workflowRunId")
+                    or (latest_ev or {}).get("workflow_run_id")
+                    or latest_cp.get("workflow_run_id")
+                    or latest_sess.get("omega_run_id")
+                ),
                 "checkpoint_sequence": (
-                    latest_cp.get("checkpoint_sequence")
-                    if latest_cp.get("checkpoint_sequence") is not None
-                    else latest_sess.get("checkpoint_sequence")
+                    (active_live or {}).get("checkpointSequence")
+                    or (latest_ev or {}).get("checkpoint_sequence")
+                    or (
+                        latest_cp.get("checkpoint_sequence")
+                        if latest_cp.get("checkpoint_sequence") is not None
+                        else latest_sess.get("checkpoint_sequence")
+                    )
                 ),
                 "recent_handoffs": ag_handoffs[-5:],
                 "history": [
@@ -1312,6 +1560,9 @@ def _build_agents_view(
                         "timestamp": e.get("timestamp"),
                         "event": e.get("event"),
                         "task_id": e.get("task_id"),
+                        "stage": e.get("stage"),
+                        "outcome": e.get("outcome"),
+                        "duration_seconds": e.get("duration_seconds"),
                         "severity": e.get("severity"),
                     }
                     for e in ag_events[-8:]
@@ -1320,13 +1571,17 @@ def _build_agents_view(
                     {
                         "event": latest_ev.get("event"),
                         "timestamp": latest_ev.get("timestamp"),
+                        "outcome": latest_ev.get("outcome"),
                         "details": (
-                            latest_ev.get("details") or latest_ev.get("human_approval_status")
+                            latest_ev.get("details")
+                            or (latest_ev.get("tirion_outcome") or {}).get("message")
+                            or latest_ev.get("human_approval_status")
                         ),
                     }
                     if latest_ev
                     else None
                 ),
+                "tirion_telemetry": tirion_telemetry,
                 "historical_reference": extra_ref,
                 "proposals_count": len(proposals) if ag_id == "reviewer" else None,
             }
@@ -1341,6 +1596,7 @@ def _build_tasks_view(
     events: list[dict[str, Any]],
     *,
     backlog_tasks: list[dict[str, Any]] | None = None,
+    live_omega_states: dict[str, dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     by_id: dict[str, dict[str, Any]] = {}
     for bt in backlog_tasks or []:
@@ -1497,6 +1753,12 @@ def _build_tasks_view(
             )
         row["changed_files"] = list(prop.get("changed_files") or [])
         row["approved_scope"] = row["approved_scope"] or row["changed_files"]
+        row["repo_id"] = prop.get("repo_id") or row.get("repo_id")
+        row["finding_id"] = prop.get("finding_id") or (prop.get("finding_references") or [None])[0]
+        row["tirion_session_id"] = prop.get("tirion_session_id")
+        row["remediation_source"] = prop.get("remediation_source") or prop.get("generation_mode")
+        row["source_revision"] = prop.get("source_revision") or prop.get("baseline_commit")
+        row["workflow_run_id"] = prop.get("workflow_run_id") or row.get("workflow_run_id")
         p_status = str(prop.get("status") or row["verification_status"])
         row["verification_status"] = p_status
         if p_status == "completed_investigation" and not row["changed_files"]:
@@ -1506,14 +1768,22 @@ def _build_tasks_view(
             row["human_approval_status"] = (
                 "awaiting_human_approval" if prop.get("human_approval_required") else "not_required"
             )
-        row["updated_at"] = prop.get("generated_at") or row["updated_at"]
+        row["updated_at"] = prop.get("updated_at") or prop.get("generated_at") or row["updated_at"]
         row["proposal_summary"] = {
             "proposal_id": prop.get("proposal_id"),
+            "repo_id": prop.get("repo_id"),
+            "finding_id": row.get("finding_id"),
+            "tirion_session_id": prop.get("tirion_session_id"),
+            "remediation_source": row.get("remediation_source"),
+            "source_revision": row.get("source_revision"),
+            "workflow_run_id": prop.get("workflow_run_id"),
             "title": prop.get("title") or prop.get("objective"),
             "proposal_file": prop.get("proposal_file"),
             "generation_mode": prop.get("generation_mode") or "tirion_isolated",
             "diff_summary": prop.get("diff_summary"),
             "diff_preview": prop.get("diff_preview"),
+            "validation_results": prop.get("validation_results"),
+            "security_review": prop.get("security_review"),
             "before_after_metrics": (prop.get("verification_results") or {}).get(
                 "before_after_metrics"
             ),
@@ -1530,6 +1800,31 @@ def _build_tasks_view(
             if pev.get("selected_issue"):
                 row["issue_info"] = pev.get("selected_issue")
 
+    for ev in events:
+        tid = str(ev.get("task_id") or "")
+        if tid not in by_id:
+            continue
+        row = by_id[tid]
+        if ev.get("tirion_outcome"):
+            row["tirion_outcome"] = ev.get("tirion_outcome")
+        if ev.get("worker_pid"):
+            row["worker_pid"] = ev.get("worker_pid")
+        if ev.get("execution_mode"):
+            row["execution_mode"] = ev.get("execution_mode")
+        if ev.get("workflow_run_id"):
+            row["workflow_run_id"] = ev.get("workflow_run_id")
+
+    for tid, live_state in (live_omega_states or {}).items():
+        if tid not in by_id:
+            continue
+        row = by_id[tid]
+        row["workflow_run_id"] = live_state.get("workflowRunId") or row.get("workflow_run_id")
+        row["worker_pid"] = live_state.get("workerPid") or row.get("worker_pid")
+        if live_state.get("status") == "running":
+            row["verification_status"] = "running"
+            row["current_stage"] = live_state.get("currentStage") or row.get("current_stage")
+            row["assigned_agent"] = live_state.get("currentAgent") or row.get("assigned_agent")
+
     return sorted(by_id.values(), key=lambda r: str(r.get("task_id") or ""))
 
 
@@ -1543,6 +1838,7 @@ def _build_security_and_quality_view(
     telemetry: dict[str, Any] | None = None,
     health_ev: dict[str, Any] | None = None,
     runtime_evidence_exists: bool = True,
+    findings: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     latest_pipeline = next(
         (ev for ev in reversed(events) if ev.get("event") == "quality_pipeline_completed"),
@@ -1650,7 +1946,7 @@ def _build_security_and_quality_view(
         "new_measures": {},
         "note": (
             "Official SonarQube Cloud is not configured yet (requires public repo, "
-            "SONAR_HOST_URL=https://sonarcloud.io, and SONAR_ORGANIZATION)."
+            "SONAR_HOST_URL=https://sonarqube.us or https://sonarcloud.io, and SONAR_ORGANIZATION)."
         ),
     }
 
@@ -1666,6 +1962,16 @@ def _build_security_and_quality_view(
         if isinstance(ev.get("rollback_outcome"), str)
         and ev["rollback_outcome"] not in {"none", "not_applied_staged_only"}
     ]
+
+    devops_sources = {
+        "dockerfile_analysis",
+        "compose_analysis",
+        "cicd_analysis",
+        "secret_scan",
+        "git_health",
+        "configuration_check",
+    }
+    devops_list = [f for f in (findings or []) if f.get("source_type") in devops_sources]
 
     return {
         "sonar_quality_gate": gate_from_ev,
@@ -1683,6 +1989,18 @@ def _build_security_and_quality_view(
         "lint": lint_checks,
         "coverage": coverage_block,
         "coverage_gaps": coverage_gaps,
+        "custom_security_checks": {
+            "status": (
+                "findings_detected"
+                if any(f.get("classification") == "confirmed_finding" for f in devops_list)
+                else ("passed" if fs_block.get("status") == "passed" else "executed")
+            ),
+            "devops_and_security_count": len(devops_list),
+            "confirmed_count": sum(
+                1 for f in devops_list if f.get("classification") == "confirmed_finding"
+            ),
+            "items": devops_list[:20],
+        },
         "reviewer_findings": {
             "status": reviewer_stage.get("status", "unavailable"),
             "disclaimer": (
@@ -1703,6 +2021,48 @@ def _build_security_and_quality_view(
     }
 
 
+def _build_recovery_lifecycle_steps(current_run: dict[str, Any] | None) -> list[dict[str, Any]]:
+    labels = (
+        ("ready", "Ready"),
+        ("running", "Running"),
+        ("checkpoint_saved", "Checkpoint Saved"),
+        ("interrupted", "Interrupted"),
+        ("restarting", "Restarting"),
+        ("resuming", "Resuming"),
+        ("verified", "Verified"),
+    )
+    if not isinstance(current_run, dict):
+        return [
+            {"key": key, "label": label, "status": "completed" if key == "ready" else "pending"}
+            for key, label in labels
+        ]
+    state = str(current_run.get("lifecycle_state") or "ready")
+    order = [k for k, _ in labels]
+    if state == "failed":
+        cur_idx = 3 if current_run.get("interrupted_at") else 1
+        return [
+            {
+                "key": key,
+                "label": label,
+                "status": "completed" if idx < cur_idx else ("failed" if idx == cur_idx else "pending"),
+            }
+            for idx, (key, label) in enumerate(labels)
+        ]
+    cur_idx = order.index(state) if state in order else 0
+    return [
+        {
+            "key": key,
+            "label": label,
+            "status": (
+                "completed"
+                if (idx < cur_idx or (state == "verified" and key == "verified"))
+                else ("current" if idx == cur_idx else "pending")
+            ),
+        }
+        for idx, (key, label) in enumerate(labels)
+    ]
+
+
 def _build_recovery_center_view(
     sessions: dict[str, dict[str, Any]],
     checkpoints: dict[str, Any],
@@ -1710,6 +2070,7 @@ def _build_recovery_center_view(
     recovery_events: list[dict[str, Any]],
     *,
     historical_sessions: list[dict[str, Any]] | None = None,
+    recovery_telemetry: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     completed_stages: list[str] = []
     interrupted_stage: str | None = None
@@ -1740,15 +2101,38 @@ def _build_recovery_center_view(
         if s.get("interrupted")
     ]
 
-    has_omega_resume = bool(
-        checkpoints["latest"]
-        and any(ev.get("event") == "workflow_resumed" for ev in recovery_events)
+    rt = recovery_telemetry or {}
+    rt_runs = list(rt.get("runs") or [])
+    current_recovery = rt.get("latest")
+    verified_run = next(
+        (r for r in reversed(rt_runs) if is_verified_native_omega_recovery(r)),
+        current_recovery if is_verified_native_omega_recovery(current_recovery) else None,
     )
+    if rt.get("corrupt"):
+        omega_tier = "corrupt_recovery_telemetry"
+    elif verified_run is not None:
+        omega_tier = "verified_offline_omega_sdk"
+    elif isinstance(current_recovery, dict):
+        st_name = str(current_recovery.get("lifecycle_state") or "")
+        omega_tier = (
+            "failed_verification"
+            if st_name == "failed"
+            else ("in_progress" if st_name in RECOVERY_LIFECYCLE_STATES else "pending_ubuntu_integration")
+        )
+    else:
+        omega_tier = "pending_ubuntu_integration"
+
+    historical_resumes = [
+        ev for ev in recovery_events if ev.get("event") == "workflow_resumed"
+    ]
+
     return {
         "latest_checkpoint": checkpoints["latest"],
         "checkpoint_history": checkpoints["history"],
         "completed_stages": completed_stages,
-        "interrupted_stage": interrupted_stage,
+        "interrupted_stage": (
+            (current_recovery or {}).get("interrupted_stage") or interrupted_stage
+        ),
         "resume_boundary": resume_boundary,
         "transaction_status": tx_status,
         "duplicate_execution_prevented_count": dup_prevented,
@@ -1761,20 +2145,208 @@ def _build_recovery_center_view(
             else None
         ),
         "recovery_timeline": recovery_events[-50:],
+        "lifecycle_steps": _build_recovery_lifecycle_steps(current_recovery),
+        "current_recovery_demonstration": current_recovery,
+        "verified_recovery_record": verified_run,
+        "recovery_runs": rt_runs[-10:],
+        "historical_recovery_evidence": historical_resumes[-10:],
+        "telemetry_corrupt": bool(rt.get("corrupt")),
+        "telemetry_error": rt.get("error"),
         "verification_tiers": {
             "python_subprocess_recovery": "verified_isolated_subprocess_recovery",
             "mocked_unit_recovery_tests": "verified_unit_recovery_suite",
-            "live_omega_native_recovery": (
-                "verified_offline_omega_sdk"
-                if has_omega_resume
-                else "pending_ubuntu_integration"
-            ),
+            "live_omega_native_recovery": omega_tier,
         },
         "safety_note": (
-            "Browser controls are read-only. Observed unexpected interruptions are distinguished "
-            "from verified recovery tests."
+            "Browser controls are read-only. Verified native Omega recovery requires complete "
+            "isolated start, interruption, PID termination confirmation, resume, checkpoint progression, "
+            "and duplicate-stage prevention evidence (generic workflow_resumed events alone do not qualify)."
         ),
     }
+
+
+def _parse_iso_ts(value: str | None) -> datetime | None:
+    if not value or not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+
+def _resolve_selected_session_data(
+    selector: str,
+    *,
+    sessions_catalog: list[dict[str, Any]],
+    sessions_ledger: dict[str, Any],
+    events: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Match a historical or active session strictly from recorded ledger and event logs."""
+    cat_match = next(
+        (
+            item
+            for item in sessions_catalog
+            if isinstance(item, dict)
+            and (item.get("session_key") == selector or item.get("session_id") == selector)
+        ),
+        None,
+    )
+    candidate_sid = (cat_match or {}).get("session_id") or selector
+    ledger_sessions = [
+        item
+        for item in (sessions_ledger.get("sessions") or [])
+        if isinstance(item, dict)
+    ]
+    ledger_match = next(
+        (item for item in ledger_sessions if item.get("session_id") == candidate_sid),
+        None,
+    )
+    if cat_match is None and ledger_match is None:
+        raise KeyError(f"Unknown session selector: {selector}")
+
+    resolved_sid = str(
+        (ledger_match or {}).get("session_id")
+        or (cat_match or {}).get("session_id")
+        or (cat_match or {}).get("session_key")
+    )
+    started_at = (ledger_match or cat_match or {}).get("started_at")
+    stopped_at = (ledger_match or {}).get("stopped_at") or (cat_match or {}).get("ended_at")
+    start_dt = _parse_iso_ts(started_at)
+    stop_dt = _parse_iso_ts(stopped_at)
+
+    elapsed_val = (ledger_match or {}).get("measured_active_seconds")
+    if elapsed_val is None and start_dt is not None and stop_dt is not None:
+        elapsed_val = max(0, int((stop_dt - start_dt).total_seconds()))
+
+    configured_window = (ledger_match or {}).get("configured_duration_seconds")
+    if configured_window is None:
+        configured_window = (cat_match or {}).get("configured_duration_seconds")
+
+    if ledger_match is not None:
+        raw_state = str(ledger_match.get("process_state") or "completed")
+        is_six_hr = bool(ledger_match.get("qualifies_six_hour_window"))
+        completion_reason = str(ledger_match.get("completion_reason") or "recorded")
+        mode = str(ledger_match.get("mode") or (cat_match or {}).get("mode") or "offline")
+    else:
+        cat_status = str((cat_match or {}).get("status") or "")
+        raw_state = (
+            "interrupted"
+            if (cat_match or {}).get("interrupted")
+            else ("cancelled" if cat_status == "stopped_by_operator" else "completed")
+        )
+        is_six_hr = bool(
+            elapsed_val is not None
+            and elapsed_val >= CONFIGURED_WINDOW_SECONDS
+            and raw_state == "completed"
+        )
+        completion_reason = cat_status or "recorded"
+        mode = str((cat_match or {}).get("mode") or "unavailable")
+
+    session_events: list[dict[str, Any]] = []
+    for ev in events:
+        if not isinstance(ev, dict):
+            continue
+        ev_sid = ev.get("session_id")
+        if ev_sid and ev_sid == resolved_sid:
+            session_events.append(ev)
+            continue
+        ev_dt = _parse_iso_ts(ev.get("timestamp"))
+        if (
+            start_dt is not None
+            and stop_dt is not None
+            and ev_dt is not None
+            and start_dt <= ev_dt <= stop_dt
+        ):
+            session_events.append(ev)
+
+    return {
+        "session_id": resolved_sid,
+        "session_key": (cat_match or {}).get("session_key"),
+        "started_at": started_at,
+        "stopped_at": stopped_at,
+        "elapsed_seconds": elapsed_val,
+        "configured_window_seconds": configured_window,
+        "overall_state": raw_state,
+        "full_six_hour_completed": is_six_hr,
+        "completion_reason": completion_reason,
+        "operating_mode": mode,
+        "ledger_match": ledger_match,
+        "session_events": session_events,
+    }
+
+
+def _select_session_quality_metrics(
+    telemetry: dict[str, Any],
+    *,
+    session_id: str,
+    fallback_is_historical: bool = True,
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    """Return session-specific historical test, coverage, and local gate metrics or unavailable."""
+    observations = [
+        obs
+        for obs in (telemetry.get("observations") or [])
+        if isinstance(obs, dict) and obs.get("session_id") == session_id
+    ]
+    if not observations:
+        return (
+            {
+                "available": False,
+                "status": "unavailable",
+                "is_historical": fallback_is_historical,
+                "passed": None,
+                "failed": None,
+                "skipped": None,
+                "total": None,
+            },
+            {
+                "available": False,
+                "status": "unavailable",
+                "percent": None,
+                "is_historical": fallback_is_historical,
+            },
+            {
+                "source_mode": "local",
+                "status": "unavailable",
+                "passed": False,
+                "raw_status": None,
+                "is_historical": fallback_is_historical,
+                "conditions": [],
+            },
+        )
+
+    latest_obs = observations[-1]
+    t_status = str(latest_obs.get("tests_status") or "unavailable")
+    tests_hist = {
+        "available": t_status in {"passed", "failed"},
+        "status": t_status,
+        "passed": latest_obs.get("tests_passed"),
+        "failed": latest_obs.get("tests_failed"),
+        "skipped": latest_obs.get("tests_skipped"),
+        "total": latest_obs.get("tests_total"),
+        "captured_at": latest_obs.get("timestamp"),
+        "is_historical": True,
+    }
+    cov_pct = latest_obs.get("coverage_percent")
+    cov_hist = {
+        "available": cov_pct is not None,
+        "status": "passed" if cov_pct is not None else "unavailable",
+        "percent": cov_pct,
+        "captured_at": latest_obs.get("timestamp"),
+        "is_historical": True,
+        "note": f"Historical observation from {session_id}",
+    }
+    gate_st = str(latest_obs.get("sonar_local_gate") or "unavailable")
+    gate_hist = {
+        "source_mode": "local",
+        "status": gate_st,
+        "passed": gate_st == "passed",
+        "raw_status": "OK" if gate_st == "passed" else gate_st.upper(),
+        "captured_at": latest_obs.get("timestamp"),
+        "is_historical": True,
+        "conditions": [],
+    }
+    return tests_hist, cov_hist, gate_hist
 
 
 def build_morning_report_document(
@@ -1782,13 +2354,19 @@ def build_morning_report_document(
     *,
     snapshot_parts: dict[str, Any] | None = None,
     preview_demo: bool = False,
+    session_id: str | None = None,
 ) -> dict[str, Any]:
     """Deterministically generate structured Morning Report without AI requests."""
+    selected_selector = validate_session_selector(session_id)
     if preview_demo and snapshot_parts is None:
         return build_demo_preview_fixture()["morning_report"]
 
     if snapshot_parts is None:
-        snap = build_command_center_snapshot(workspace, preview_demo=preview_demo)
+        snap = build_command_center_snapshot(
+            workspace,
+            preview_demo=preview_demo,
+            session_id=selected_selector,
+        )
         return snap["morning_report"]
 
     session = snapshot_parts["session"]
@@ -1798,6 +2376,194 @@ def build_morning_report_document(
     budget_snap = snapshot_parts["ai_budget"]
     events = snapshot_parts["events"]
     summary = snapshot_parts["summary"]
+    proposals = snapshot_parts.get("proposals", [])
+    telemetry = snapshot_parts.get("telemetry") or {}
+    sessions_catalog = snapshot_parts.get("sessions_catalog") or []
+    sessions_ledger = snapshot_parts.get("sessions_ledger") or {}
+
+    current_tests = sec["tests"]
+    current_cov = sec.get("coverage", {"status": "unavailable"})
+    current_gate = sec["sonar_quality_gate"]
+    current_cloud = sec.get("sonar_cloud", {"status": "not_configured"})
+
+    if selected_selector is not None:
+        sel = _resolve_selected_session_data(
+            selected_selector,
+            sessions_catalog=sessions_catalog,
+            sessions_ledger=sessions_ledger,
+            events=events,
+        )
+        resolved_sid = sel["session_id"]
+        ledger_match = sel["ledger_match"]
+        sel_events = sel["session_events"]
+
+        recorded_task_ids = [
+            str(k).split(":", 1)[0]
+            for k in ((ledger_match or {}).get("recorded_task_keys") or [])
+            if str(k).strip()
+        ]
+        event_task_ids = [
+            str(ev.get("task_id"))
+            for ev in sel_events
+            if isinstance(ev, dict) and ev.get("task_id") and str(ev.get("task_id")) != "SYSTEM"
+        ]
+        unique_session_tasks = list(dict.fromkeys([*recorded_task_ids, *event_task_ids]))
+
+        sel_proposals = [
+            p
+            for p in proposals
+            if isinstance(p, dict)
+            and (
+                p.get("session_id") == resolved_sid
+                or (sel["started_at"] and sel["stopped_at"] and sel["started_at"] <= str(p.get("created_at") or "") <= sel["stopped_at"])
+            )
+        ]
+
+        if ledger_match is not None:
+            counters = {
+                "tasks_attempted": int(ledger_match.get("tasks_attempted") or 0),
+                "tasks_completed": int(ledger_match.get("tasks_completed") or 0),
+                "investigations_completed": int(ledger_match.get("investigations_completed") or 0),
+                "proposals_created": int(ledger_match.get("proposals_created") or 0),
+                "verification_failures": int(ledger_match.get("verification_failures") or 0),
+                "pending_approvals": int(ledger_match.get("pending_approvals") or 0),
+                "applied_changes": int(ledger_match.get("applied_changes") or 0),
+            }
+            work_completed = unique_session_tasks[: counters["tasks_completed"]] or unique_session_tasks
+            investigations_completed = unique_session_tasks[: counters["investigations_completed"]]
+        else:
+            work_completed = unique_session_tasks
+            investigations_completed = [
+                p.get("task_id") for p in sel_proposals if p.get("status") == "completed_investigation"
+            ]
+            counters = {
+                "tasks_attempted": len(unique_session_tasks),
+                "tasks_completed": len(work_completed),
+                "investigations_completed": len(investigations_completed),
+                "proposals_created": sum(1 for p in sel_proposals if p.get("changed_files")),
+                "verification_failures": sum(1 for p in sel_proposals if p.get("status") == "verification_failed"),
+                "pending_approvals": sum(1 for p in sel_proposals if p.get("status") == "awaiting_approval"),
+                "applied_changes": sum(1 for p in sel_proposals if p.get("status") == "applied"),
+            }
+
+        tests_block, cov_block, gate_block = _select_session_quality_metrics(
+            telemetry,
+            session_id=resolved_sid,
+            fallback_is_historical=True,
+        )
+        applied_ids = [
+            p.get("proposal_id") for p in sel_proposals if p.get("status") == "applied"
+        ]
+        rejected_ids = [
+            p.get("proposal_id") for p in sel_proposals if p.get("status") == "rejected"
+        ]
+        pending_ids = [
+            p.get("task_id") for p in sel_proposals if p.get("status") == "awaiting_approval"
+        ]
+        failed_ids = [
+            str(ev.get("task_id"))
+            for ev in sel_events
+            if ev.get("outcome") in {"failed", "verification_failed"} and ev.get("task_id")
+        ]
+        changes_proposed = [
+            {
+                "proposal_id": p.get("proposal_id"),
+                "task_id": p.get("task_id"),
+                "status": p.get("status"),
+                "generation_mode": p.get("generation_mode"),
+                "changed_files": list(p.get("changed_files") or []),
+            }
+            for p in sel_proposals
+            if p.get("changed_files")
+        ]
+        sel_recovery_events = [
+            ev
+            for ev in sel_events
+            if "recovery" in str(ev.get("event") or "").lower()
+            or "rollback" in str(ev.get("event") or "").lower()
+        ]
+        return {
+            **summary,
+            "generated_at": datetime.now(UTC).isoformat(),
+            "report_scope": "session",
+            "selected_session_key": sel["session_key"],
+            "is_demo_preview": bool(snapshot_parts.get("is_demo_preview")),
+            "session_overview": {
+                "session_id": resolved_sid,
+                "workflow_id": session.get("workflow_id"),
+                "workflow_version": session.get("workflow_version"),
+                "overall_state": sel["overall_state"],
+                "is_historical": resolved_sid != session.get("session_id"),
+                "full_six_hour_completed": sel["full_six_hour_completed"],
+            },
+            "execution_duration": {
+                "started_at": sel["started_at"],
+                "updated_at": sel["stopped_at"],
+                "elapsed_seconds": sel["elapsed_seconds"],
+                "configured_window_seconds": sel["configured_window_seconds"],
+            },
+            "selected_session_counters": counters,
+            "work_completed": work_completed,
+            "work_skipped": [],
+            "work_attempted_unsuccessful": failed_ids,
+            "issues_discovered": [],
+            "changes_proposed": changes_proposed,
+            "investigations_completed": investigations_completed,
+            "applied_changes": applied_ids,
+            "rejected_proposals": rejected_ids,
+            "repository_workspace": (snapshot_parts.get("engineering_intelligence") or {}).get("repository_workspace"),
+            "findings_discovered_count": len(unique_session_tasks),
+            "metric_provenance": snapshot_parts.get("telemetry_provenance"),
+            "completion_reason": sel["completion_reason"],
+            "operating_mode": sel["operating_mode"],
+            "tests_executed": tests_block,
+            "coverage_summary": cov_block,
+            "quality_gate_results": gate_block,
+            "current_quality_metrics": {
+                "tests": current_tests,
+                "coverage": current_cov,
+                "quality_gate": current_gate,
+                "sonar_cloud": current_cloud,
+                "is_historical": False,
+            },
+            "sonar_cloud_status": {"status": "not_configured", "is_historical": True},
+            "security_findings": sec["reviewer_findings"],
+            "devops_findings": (sec.get("custom_security_checks") or {}).get("items", []),
+            "failed_validations": failed_ids,
+            "remaining_risks": [
+                "Historical session view separates session-captured quality observations from current workspace telemetry."
+            ],
+            "recovery_events": sel_recovery_events[-20:],
+            "remaining_backlog": {
+                "coverage_gaps": [],
+                "workload_findings": [],
+            },
+            "evidence_references": {
+                "latest_checkpoint": (rec.get("latest_checkpoint") or {}).get("file"),
+                "preserved_interruption_backup": rec.get("preserved_interruption_backup"),
+                "audit_events_count": len(sel_events),
+            },
+            "ai_usage": {
+                "operating_mode": sel["operating_mode"],
+                "providers": budget_snap.get("providers"),
+                "unsettled_reservations": budget_snap.get("unsettled_reservations", 0),
+                "billing_disclaimer": budget_snap.get("billing_disclaimer"),
+            },
+            "degraded_periods": [
+                ev for ev in sel_events if "degraded" in str(ev).lower()
+            ][-10:],
+            "pending_approvals": pending_ids,
+            "recommended_next_actions": (
+                ["Inspect staged local change proposals and approve or reject manually."]
+                if pending_ids
+                else ["Review verified session outcomes alongside current workspace SonarQube gate."]
+            ),
+            "known_limitations": [
+                "Historical session metrics reflect telemetry recorded during that session window; missing telemetry fields remain explicitly unavailable.",
+                "Current workspace quality metrics reflect the latest local verification baseline separately from historical runs.",
+                "Local SonarQube server checks do not substitute for official SonarQube Cloud main-branch quality gates.",
+            ],
+        }
 
     degraded_events = [
         ev
@@ -1828,10 +2594,27 @@ def build_morning_report_document(
         and session.get("elapsed_seconds") >= CONFIGURED_WINDOW_SECONDS
         and snapshot_parts["overall_state"] == "completed"
     )
+    latest_investigations = [
+        p.get("task_id")
+        for p in proposals
+        if p.get("status") == "completed_investigation"
+    ]
+    latest_applied = [
+        p.get("proposal_id")
+        for p in proposals
+        if p.get("status") == "applied"
+    ]
+    latest_work_completed = [
+        t["task_id"]
+        for t in tasks
+        if t.get("verification_status") in {"completed", "completed_investigation"}
+    ]
 
     return {
         **summary,
         "generated_at": datetime.now(UTC).isoformat(),
+        "report_scope": "all_recorded",
+        "selected_session_key": "all",
         "is_demo_preview": bool(snapshot_parts.get("is_demo_preview")),
         "session_overview": {
             "session_id": session.get("session_id") or "unavailable",
@@ -1847,11 +2630,24 @@ def build_morning_report_document(
             "elapsed_seconds": session.get("elapsed_seconds"),
             "configured_window_seconds": session.get("configured_window_seconds"),
         },
-        "work_completed": [
-            t["task_id"]
-            for t in tasks
-            if t.get("verification_status") in {"completed", "completed_investigation"}
-        ],
+        "selected_session_counters": {
+            "tasks_attempted": int(session.get("tasks_attempted") or len(tasks)),
+            "tasks_completed": int(session.get("tasks_completed") or len(latest_work_completed)),
+            "investigations_completed": int(
+                session.get("investigations_completed") or len(latest_investigations)
+            ),
+            "proposals_created": int(
+                session.get("proposals_created")
+                or sum(1 for p in proposals if p.get("changed_files"))
+            ),
+            "verification_failures": int(session.get("verification_failures") or 0),
+            "pending_approvals": int(
+                session.get("pending_approvals")
+                or len(summary.get("awaiting_human_approval_task_ids") or [])
+            ),
+            "applied_changes": int(session.get("applied_changes") or len(latest_applied)),
+        },
+        "work_completed": latest_work_completed,
         "work_skipped": skipped_tasks,
         "work_attempted_unsuccessful": [
             t["task_id"]
@@ -1868,22 +2664,14 @@ def build_morning_report_document(
                 "generation_mode": p.get("generation_mode"),
                 "changed_files": list(p.get("changed_files") or []),
             }
-            for p in snapshot_parts.get("proposals", [])
+            for p in proposals
             if p.get("changed_files")
         ],
-        "investigations_completed": [
-            p.get("task_id")
-            for p in snapshot_parts.get("proposals", [])
-            if p.get("status") == "completed_investigation"
-        ],
-        "applied_changes": [
-            p.get("proposal_id")
-            for p in snapshot_parts.get("proposals", [])
-            if p.get("status") == "applied"
-        ],
+        "investigations_completed": latest_investigations,
+        "applied_changes": latest_applied,
         "rejected_proposals": [
             p.get("proposal_id")
-            for p in snapshot_parts.get("proposals", [])
+            for p in proposals
             if p.get("status") == "rejected"
         ],
         "repository_workspace": (snapshot_parts.get("engineering_intelligence") or {}).get("repository_workspace"),
@@ -1891,11 +2679,36 @@ def build_morning_report_document(
         "metric_provenance": snapshot_parts.get("telemetry_provenance"),
         "completion_reason": session.get("completion_reason") or "recorded",
         "operating_mode": budget_snap.get("operating_mode"),
-        "tests_executed": sec["tests"],
-        "coverage_summary": sec.get("coverage", {"status": "unavailable"}),
-        "quality_gate_results": sec["sonar_quality_gate"],
-        "sonar_cloud_status": sec.get("sonar_cloud", {"status": "not_configured"}),
+        "tests_executed": current_tests,
+        "coverage_summary": current_cov,
+        "quality_gate_results": current_gate,
+        "current_quality_metrics": {
+            "tests": current_tests,
+            "coverage": current_cov,
+            "quality_gate": current_gate,
+            "sonar_cloud": current_cloud,
+            "is_historical": False,
+        },
+        "sonar_cloud_status": current_cloud,
         "security_findings": sec["reviewer_findings"],
+        "devops_findings": (sec.get("custom_security_checks") or {}).get("items", []),
+        "failed_validations": [
+            t["task_id"]
+            for t in tasks
+            if t.get("verification_status") in {"failed", "verification_failed", "blocked"}
+        ],
+        "remaining_risks": [
+            lim
+            for lim in [
+                f"{len(summary.get('awaiting_human_approval_task_ids', []))} pending human approval(s)"
+                if summary.get("awaiting_human_approval_task_ids")
+                else None,
+                "Cloud SonarQube gate not configured in offline environment"
+                if (sec.get("sonar_cloud") or {}).get("status") == "not_configured"
+                else None,
+            ]
+            if lim
+        ],
         "recovery_events": rec["recovery_timeline"][-20:],
         "remaining_backlog": {
             "coverage_gaps": (sec.get("coverage_gaps") or [])[:15],
@@ -1944,19 +2757,38 @@ def csv_safe_cell(value: Any) -> str:
 
 def render_morning_report_csv(report: dict[str, Any]) -> str:
     """Render Morning Report task, backlog, and verification rows as sanitized CSV."""
+    ov = report.get("session_overview") or {}
+    dur = report.get("execution_duration") or {}
+    counters = report.get("selected_session_counters") or {}
+    cur_qual = report.get("current_quality_metrics") or {}
     rows: list[list[Any]] = [
         ["section", "item", "status_or_metric", "details"],
         [
             "session",
-            (report.get("session_overview") or {}).get("session_id", "unavailable"),
-            (report.get("session_overview") or {}).get("overall_state", "unavailable"),
-            f"elapsed={(report.get('execution_duration') or {}).get('elapsed_seconds')}",
+            ov.get("session_id", "unavailable"),
+            ov.get("overall_state", "unavailable"),
+            (
+                f"scope={report.get('report_scope', 'all_recorded')} "
+                f"elapsed={dur.get('elapsed_seconds')} "
+                f"configured={dur.get('configured_window_seconds')} "
+                f"six_hour_completed={bool(ov.get('full_six_hour_completed'))}"
+            ),
+        ],
+        [
+            "counters",
+            "session_outcomes",
+            f"completed={counters.get('tasks_completed', len(report.get('work_completed') or []))}",
+            (
+                f"investigations={counters.get('investigations_completed', len(report.get('investigations_completed') or []))} "
+                f"applied={counters.get('applied_changes', len(report.get('applied_changes') or []))}"
+            ),
         ],
         [
             "tests",
             "pytest",
             (report.get("tests_executed") or {}).get("status", "unavailable"),
             (
+                f"is_historical={bool((report.get('tests_executed') or {}).get('is_historical'))} "
                 f"passed={(report.get('tests_executed') or {}).get('passed')} "
                 f"failed={(report.get('tests_executed') or {}).get('failed')} "
                 f"skipped={(report.get('tests_executed') or {}).get('skipped')}"
@@ -1966,13 +2798,28 @@ def render_morning_report_csv(report: dict[str, Any]) -> str:
             "coverage",
             "overall_line_coverage",
             (report.get("coverage_summary") or {}).get("status", "unavailable"),
-            f"percent={(report.get('coverage_summary') or {}).get('percent')}",
+            (
+                f"is_historical={bool((report.get('coverage_summary') or {}).get('is_historical'))} "
+                f"percent={(report.get('coverage_summary') or {}).get('percent')}"
+            ),
         ],
         [
             "sonar_local",
             "quality_gate",
             (report.get("quality_gate_results") or {}).get("status", "unavailable"),
-            (report.get("quality_gate_results") or {}).get("raw_status", ""),
+            (
+                f"is_historical={bool((report.get('quality_gate_results') or {}).get('is_historical'))} "
+                f"{(report.get('quality_gate_results') or {}).get('raw_status', '')}"
+            ).strip(),
+        ],
+        [
+            "current_workspace_quality",
+            "baseline_gate",
+            (cur_qual.get("quality_gate") or {}).get("status", "unavailable"),
+            (
+                f"tests={(cur_qual.get('tests') or {}).get('passed')} "
+                f"coverage={(cur_qual.get('coverage') or {}).get('percent')}%"
+            ),
         ],
         [
             "sonar_cloud",
@@ -2015,17 +2862,28 @@ def render_morning_report_markdown(report: dict[str, Any]) -> str:
     )
     elapsed_val = dur.get("elapsed_seconds")
     elapsed_str = elapsed_val if elapsed_val is not None else "unavailable"
-    window_str = dur.get("configured_window_seconds", CONFIGURED_WINDOW_SECONDS)
+    window_val = dur.get("configured_window_seconds")
+    window_str = f"{window_val}s" if window_val is not None else "unavailable"
     gate_status = (report.get("quality_gate_results") or {}).get("status", "unavailable")
+    counters = report.get("selected_session_counters") or {}
+    cur_qual = report.get("current_quality_metrics") or {}
+    cov_pct = (report.get("coverage_summary") or {}).get("percent")
+    cov_str = f"{cov_pct}%" if cov_pct is not None else "unavailable"
     lines = [
         f"{banner}# NIGHTOPS AI — Morning Report",
         "",
         f"- **Generated At:** {report.get('generated_at', 'unavailable')}",
+        f"- **Report Scope:** {report.get('report_scope', 'all_recorded')}",
         f"- **Session ID:** {overview.get('session_id', 'unavailable')}",
+        f"- **Started At:** {dur.get('started_at') or 'unavailable'}",
         f"- **Overall State:** {overview.get('overall_state', 'unavailable')}",
+        f"- **Six-Hour Completion:** {bool(overview.get('full_six_hour_completed'))}",
         f"- **Completion / Mode:** {report.get('completion_reason', 'recorded')} · {report.get('operating_mode', ai.get('operating_mode', 'unavailable'))}",
         f"- **Elapsed Seconds:** {elapsed_str}",
-        f"- **Configured Window:** {window_str}s",
+        f"- **Configured Window:** {window_str}",
+        f"- **Completed Tasks Count:** {counters.get('tasks_completed', len(report.get('work_completed') or []))}",
+        f"- **Investigations Completed Count:** {counters.get('investigations_completed', len(report.get('investigations_completed') or []))}",
+        f"- **Applied Changes Count:** {counters.get('applied_changes', len(report.get('applied_changes') or []))}",
         f"- **Findings Discovered:** {report.get('findings_discovered_count', 0)}",
         "",
         "## Investigations & Proposed Changes",
@@ -2043,9 +2901,16 @@ def render_morning_report_markdown(report: dict[str, Any]) -> str:
         "## Pending Human Approvals",
         ", ".join(report.get("pending_approvals") or []) or "None.",
         "",
-        "## Tests & Quality Gate",
-        f"- **Tests Status:** {(report.get('tests_executed') or {}).get('status', 'unavailable')}",
+        "## Session Quality & Local Gate",
+        f"- **Historical Quality Scope:** {bool((report.get('tests_executed') or {}).get('is_historical'))}",
+        f"- **Tests Status:** {(report.get('tests_executed') or {}).get('status', 'unavailable')} ({(report.get('tests_executed') or {}).get('passed')})",
+        f"- **Coverage:** {cov_str}",
         f"- **Quality Gate Status:** {gate_status}",
+        "",
+        "## Current Workspace Quality Baseline",
+        f"- **Current Tests Passed:** {(cur_qual.get('tests') or {}).get('passed', 'unavailable')}",
+        f"- **Current Coverage:** {(cur_qual.get('coverage') or {}).get('percent', 'unavailable')}%",
+        f"- **Current Local SonarQube Gate:** {(cur_qual.get('quality_gate') or {}).get('status', 'unavailable')}",
         "",
         "## AI Usage (Application Counters)",
         f"- **Operating Mode:** {ai.get('operating_mode', 'unavailable')}",

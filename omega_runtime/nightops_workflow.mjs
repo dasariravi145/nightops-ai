@@ -48,7 +48,9 @@ function parseArgs(argv) {
     querySonar: false,
     runSonarGate: false,
     pythonExecutable: process.env.NIGHTSHIFT_PYTHON_PATH || "python3",
-    checkpointPath: undefined
+    checkpointPath: undefined,
+    sessionId: process.env.NIGHTSHIFT_SESSION_ID || undefined,
+    repoId: process.env.NIGHTSHIFT_REPO_ID || "nightops-ai"
   };
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -62,6 +64,8 @@ function parseArgs(argv) {
     else if (flag === "--run-sonar-gate") parsed.runSonarGate = true;
     else if (flag === "--python") parsed.pythonExecutable = argv[++i];
     else if (flag === "--checkpoint") parsed.checkpointPath = argv[++i];
+    else if (flag === "--session-id") parsed.sessionId = argv[++i];
+    else if (flag === "--repo-id") parsed.repoId = argv[++i];
   }
   return parsed;
 }
@@ -81,10 +85,12 @@ const WORKFLOW_VERSION = "1.0.0";
 
 function canonicalJson(value) {
   if (Array.isArray(value)) {
-    return `[${value.map((item) => canonicalJson(item)).join(",")}]`;
+    return `[${value.map((item) => (item === undefined ? "null" : canonicalJson(item))).join(",")}]`;
   }
   if (value !== null && typeof value === "object") {
-    const keys = Object.keys(value).sort((a, b) => a.localeCompare(b));
+    const keys = Object.keys(value)
+      .filter((k) => value[k] !== undefined)
+      .sort((a, b) => a.localeCompare(b));
     return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(value[k])}`).join(",")}}`;
   }
   return JSON.stringify(value);
@@ -236,10 +242,22 @@ export function createFiveAgentSpecs(modelId) {
   ];
 }
 
-function buildPythonSubagentTools(core, { pythonExecutable, querySonar, runSonarGate, dryRun, abortSignal }) {
+function buildPythonSubagentTools(
+  core,
+  { pythonExecutable, querySonar, runSonarGate, dryRun, abortSignal, schedulerSessionId, repoId, getRuntimeContext }
+) {
   const { CommandSubagentRunner, InMemoryTraceSink, LocalSandbox, createShellSubagentProfile, tool } = core;
 
   const invokePythonWorker = async (action, payload, stepSignal) => {
+    const rtCtx = typeof getRuntimeContext === "function" ? getRuntimeContext() : {};
+    const enrichedPayload = {
+      ...payload,
+      schedulerSessionId: schedulerSessionId || payload.sessionId,
+      repoId: repoId || "nightops-ai",
+      workflowRunId: rtCtx.workflowRunId || payload.workflowRunId || null,
+      checkpointSequence: rtCtx.checkpointSequence ?? null,
+      executionMode: dryRun ? "offline_deterministic" : "live"
+    };
     const profile = createShellSubagentProfile({
       id: `nightops-py-${action}`,
       name: `NIGHTOPS Python Worker (${action})`,
@@ -268,7 +286,7 @@ function buildPythonSubagentTools(core, { pythonExecutable, querySonar, runSonar
         ? AbortSignal.any(signals)
         : signals[0];
     const result = await runner.run({
-      task: JSON.stringify(payload),
+      task: JSON.stringify(enrichedPayload),
       profile,
       sandbox,
       trace,
@@ -439,6 +457,32 @@ function resolveModelProvider(core, mode) {
   return core.gatewayModel({ id: "nightops-gateway" });
 }
 
+const NODE_AGENT_MAP = {
+  inspect_evidence: { agent: "investigator", stage: "repo_inspection" },
+  investigator_analyze: { agent: "investigator", stage: "omega_coordination" },
+  developer_prepare: { agent: "developer", stage: "omega_coordination" },
+  tirion_worker: { agent: "developer", stage: "tirion_worker" },
+  deterministic_tests: { agent: "tester", stage: "testing" },
+  tester_summarize: { agent: "tester", stage: "testing" },
+  security_review_gate: { agent: "reviewer", stage: "security_review" },
+  reviewer_evaluate: { agent: "reviewer", stage: "quality_gate" },
+  human_approval: { agent: "orchestrator", stage: "human_approval" },
+  morning_report: { agent: "orchestrator", stage: "morning_report" }
+};
+
+function liveStateFileFor(taskId) {
+  const safeId = taskId.replace(/[^A-Za-z0-9_-]/g, "_");
+  return join(CHECKPOINT_DIR, `${safeId}.live.json`);
+}
+
+function writeLiveRuntimeState(taskId, liveState) {
+  mkdirSync(CHECKPOINT_DIR, { recursive: true });
+  const target = liveStateFileFor(taskId);
+  const tmp = `${target}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(liveState, null, 2)}\n`, "utf8");
+  renameSync(tmp, target);
+}
+
 async function runWorkflowMode(options) {
   if (!["dry-run", "live", "resume"].includes(options.mode)) {
     throw new Error("Unsupported workflow mode; failing closed.");
@@ -458,6 +502,29 @@ async function runWorkflowMode(options) {
   process.on("SIGTERM", handleTerminationSignal);
   process.on("SIGINT", handleTerminationSignal);
 
+  const isLiveMode = options.mode === "live" || (options.mode === "resume" && process.env.OMEGA_LIVE === "1");
+  const sessionId = options.sessionId || `omega-${options.taskId}`;
+  const liveTracker = {
+    schemaVersion: 1,
+    taskId: options.taskId,
+    sessionId,
+    repoId: options.repoId || "nightops-ai",
+    workflowId: WORKFLOW_ID,
+    workflowVersion: WORKFLOW_VERSION,
+    workflowRunId: null,
+    workerPid: process.pid,
+    executionMode: isLiveMode ? "live" : "offline_deterministic",
+    status: "running",
+    currentNodeId: null,
+    currentStage: "repo_inspection",
+    currentAgent: "orchestrator",
+    checkpointSequence: 0,
+    superstep: 0,
+    stageTimestamps: {},
+    startedAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString()
+  };
+
   const model = resolveModelProvider(core, options.mode);
   const providers = new ProviderRegistry().register(model);
   const tools = new ToolRegistry();
@@ -465,26 +532,30 @@ async function runWorkflowMode(options) {
     pythonExecutable: options.pythonExecutable,
     querySonar: options.querySonar,
     runSonarGate: options.runSonarGate,
-    dryRun: !(options.mode === "live" ||
-      (options.mode === "resume" && process.env.OMEGA_LIVE === "1")),
-    abortSignal: workflowAbort.signal
+    dryRun: !isLiveMode,
+    abortSignal: workflowAbort.signal,
+    schedulerSessionId: sessionId,
+    repoId: options.repoId,
+    getRuntimeContext: () => ({
+      workflowRunId: liveTracker.workflowRunId,
+      checkpointSequence: liveTracker.checkpointSequence
+    })
   });
   for (const definition of builtTools) {
     tools.register(definition);
   }
 
   // Enforce unified Python budget before invoking any live Omega model requests
-  const isLive = options.mode === "live" || (options.mode === "resume" && process.env.OMEGA_LIVE === "1");
+  const isLive = isLiveMode;
   if (isLive) {
     await invokePythonWorker("reserve_budget", {
       provider: "omega",
       taskId: options.taskId,
-      sessionId: `omega-${options.taskId}`,
+      sessionId,
       requestedModelSteps: 5
     });
   }
 
-  const sessionId = `omega-${options.taskId}`;
   const runtime = new OmegaRuntime({ tools, providers });
   const specs = createFiveAgentSpecs(model.id);
   const safeId = options.taskId.replace(/[^A-Za-z0-9_-]/g, "_");
@@ -496,12 +567,63 @@ async function runWorkflowMode(options) {
         runId: sessionId
       }
     : false;
+  const checkpointSaver = createCheckpointSaver(options.taskId, { sessionId });
   const runner = new AgentWorkflowRunner({
     runtime,
     agents: specs,
     journal: journalStore,
     durability: "sync",
-    onEvent: createCheckpointSaver(options.taskId, { sessionId })
+    onEvent: (event) => {
+      checkpointSaver(event);
+      const nowIso = new Date().toISOString();
+      liveTracker.updatedAt = nowIso;
+      if (event?.workflowRunId) liveTracker.workflowRunId = event.workflowRunId;
+      const evKind = event?.kind || event?.type || "";
+      const nodeId = event?.nodeId || event?.step?.nodeId || null;
+      if (evKind === "workflow.checkpointed") {
+        liveTracker.checkpointSequence += 1;
+        if (typeof event?.checkpoint?.superstep === "number") {
+          liveTracker.superstep = event.checkpoint.superstep;
+        }
+      } else if (evKind === "workflow.step.started" && nodeId) {
+        const mapped = NODE_AGENT_MAP[nodeId] || { agent: "orchestrator", stage: nodeId };
+        liveTracker.currentNodeId = nodeId;
+        liveTracker.currentAgent = mapped.agent;
+        liveTracker.currentStage = mapped.stage;
+        liveTracker.stageTimestamps[nodeId] = {
+          ...(liveTracker.stageTimestamps[nodeId] || {}),
+          agent: mapped.agent,
+          stage: mapped.stage,
+          status: "running",
+          startedAt: nowIso
+        };
+      } else if (evKind === "workflow.step.finished" && nodeId) {
+        liveTracker.stageTimestamps[nodeId] = {
+          ...(liveTracker.stageTimestamps[nodeId] || {}),
+          status: "completed",
+          completedAt: nowIso
+        };
+      } else if (evKind === "workflow.step.failed" && nodeId) {
+        liveTracker.stageTimestamps[nodeId] = {
+          ...(liveTracker.stageTimestamps[nodeId] || {}),
+          status: "failed",
+          completedAt: nowIso
+        };
+      } else if (evKind === "workflow.waiting" || evKind === "workflow.step.waiting") {
+        liveTracker.status = "awaiting_approval";
+        liveTracker.currentAgent = "orchestrator";
+        liveTracker.currentStage = "human_approval";
+      } else if (evKind === "workflow.finished" || evKind === "workflow.completed") {
+        liveTracker.status = "completed";
+      } else if (evKind === "workflow.failed") {
+        liveTracker.status = "failed";
+      }
+      try {
+        writeLiveRuntimeState(options.taskId, liveTracker);
+      } catch {
+        // Non-fatal telemetry failure must not abort checkpoint durability.
+      }
+    }
   });
 
   const harness = await sdk

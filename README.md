@@ -11,7 +11,7 @@ Software teams accumulate test coverage gaps, lint drift, configuration inconsis
 ## Core Capabilities
 
 - **Secure Local Repository Onboarding (`run_onboarding.py`)**: Validates canonical paths, rejects symlinks/junctions/traversal/remote URLs, inspects Git state and `pyproject.toml`, and stores read/write boundaries.
-- **Evidence-Driven Discovery & Prioritization (`agents/discovery.py`)**: Collects real signals from SonarQube issues/gates, `coverage.xml`, Ruff diagnostics, regression corpus results, filesystem checks, checkpoint integrity, manifests, and documentation checks; deduplicates tasks with SHA-256 fingerprints and flags stale tasks when files change.
+- **Evidence-Driven Discovery & Prioritization (`agents/discovery.py`, `agents/devops_analyzer.py`)**: Collects real signals from SonarQube issues/gates, `coverage.xml`, Ruff diagnostics, Dockerfile/Compose/CI security analysis, repository secret scanning, regression corpus results, filesystem checks, checkpoint integrity, manifests, and documentation checks; deduplicates tasks with SHA-256 fingerprints and flags stale tasks when files change.
 - **Multi-Agent Omega Orchestration (`omega_runtime/nightops_workflow.mjs`, `integrations/omega_bridge.py`)**: Coordinates `Orchestrator -> Investigator -> Developer -> Tester -> Reviewer -> Human Gate` using `@future-agi/omega-core`, `@future-agi/omega-sdk`, and `@future-agi/omega-memory` (`1.7.0`).
 - **Restricted Tirion Coding Worker (`integrations/tirion_worker.py`)**: Executes coding tasks inside isolated temporary workspaces with explicit file allowlists, scrubbed environments, bounded model requests, diff capture, and fail-closed cross-platform guards.
 - **Isolated Proposal Verification & Bound CLI Approval (`agents/proposals.py`, `approve_proposal.py`)**: Separates completed read-only investigations from change proposals; validates `.py` patches inside isolated copies (`ast.parse`, `Reviewer`, Ruff, pytest) without mutating target files; requires bound operator CLI approval and `TransactionJournal` commit.
@@ -40,9 +40,9 @@ flowchart LR
 
 ## Integrations
 
-- **Future AGI Omega SDK (`1.7.0`)**: Runs real workflow graphs (`AgentWorkflowRunner`, `LocalSandbox`, `CommandSubagentRunner`) in offline `echoModel` mode or operator-authorized live gateway mode, writing checksummed checkpoints to `logs/omega-checkpoints/`.
-- **Tirion CLI**: Operates via `IsolatedTirionWorker` with explicit allowlists and diff inspection. Historical Ubuntu invocation usage is preserved alongside Omega (`omega: 12/12`, `tirion: 8/12`). Cross-platform Windows `.exe` process-tree cancellation from WSL fails closed safely.
-- **SonarQube**: Supports local SonarQube Server (`http://localhost:9000` or `http://host.docker.internal:9000` inside Docker with `SONAR_ALLOW_DOCKER_LOCAL=1`) and SonarQube Cloud (`https://sonarcloud.io` via `.github/workflows/sonarcloud.yml`). Local and Cloud results are reported separately and never conflated.
+- **Future AGI Omega SDK (`1.7.0`)**: Runs real workflow graphs (`AgentWorkflowRunner`, `LocalSandbox`, `CommandSubagentRunner`) in offline `echoModel` mode or operator-authorized live gateway mode, writing checksummed checkpoints to `logs/omega-checkpoints/`. Six-hour unattended execution evidence (`sess-20261221T020006Z-337ad9` under `runs/final-run/`) and isolated native Omega SDK crash-recovery rehearsals ran in offline deterministic mode (`0` live AI requests).
+- **Tirion CLI**: Operates via `IsolatedTirionWorker` with explicit allowlists and diff inspection inside dedicated `TIRION_HOME` isolation. Historical baseline (`omega: 12/12`, `tirion: 8/12`) progressed via bounded cross-platform Windows handoffs (`agents/cross_platform_handoff.py`) to `tirion: 10/12` (`6` model requests recorded in `logs/ai-budget-ledger.json`), including genuine live `Dockerfile` diff generation (`PRP-ENG-29DF296C-0E184D`, `sess_1453d2a781306a92`) whose trusted Docker runtime build subsequently failed (`useradd: not found`, exit `127`) and remained honestly marked `verification_failed` (blocked from approval). Direct WSL execution of Windows `tirion.exe` fails closed safely unless the HMAC-authenticated handoff workflow is used on Windows.
+- **SonarQube**: Supports local SonarQube Server (`http://localhost:9000` or `http://host.docker.internal:9000` inside Docker with `SONAR_ALLOW_DOCKER_LOCAL=1`) and SonarQube Cloud (`https://sonarqube.us` / `https://sonarcloud.io` via `.github/workflows/sonarcloud.yml`). Latest local analysis passes the quality gate (`OK`: `81.2%` new coverage, `81.3%` overall coverage, `0.263%` new duplication, `0` new violations); official SonarQube Cloud verification of the current working tree awaits final Git publication and Cloud CI execution. Local and Cloud results are reported separately and never conflated.
 
 ## Local Installation (Ubuntu WSL / Linux Host)
 
@@ -100,9 +100,11 @@ python approve_proposal.py --proposal-id <PROPOSAL_ID> --decision approve --acto
 
 - **Emergency STOP**: `touch logs/STOP` (or `New-Item logs\STOP -ItemType File` on Windows PowerShell). Schedulers and workers halt cleanly before side effects.
 - **Recovery**: `logs/tx-journal.json` restores interrupted multi-file edits; `logs/omega-checkpoints/*.checkpoint.json` validates integrity SHA-256 hashes and skips verified completed stages upon resume.
-- **Isolated Omega Crash Recovery Demo**:
+- **Isolated Omega Crash Recovery CLI**:
   ```bash
-  python -c "from pathlib import Path; from tempfile import TemporaryDirectory; from agents.omega_recovery_demo import run_native_omega_pull_the_plug_demo; print(run_native_omega_pull_the_plug_demo(Path('/tmp/omega-ptp-demo')))"
+  python -m agents.omega_recovery_demo start --demo-dir /tmp/omega-ptp-demo --task-id OMEGA-PTP-001
+  python -m agents.omega_recovery_demo interrupt --demo-dir /tmp/omega-ptp-demo
+  python -m agents.omega_recovery_demo resume --demo-dir /tmp/omega-ptp-demo
   ```
 
 ## Command Center Dashboard & Morning Reports
@@ -120,8 +122,8 @@ python run_dashboard.py --host 127.0.0.1 --port 8765
 - See [`SECURITY.md`](SECURITY.md) for threat model details and [`RUNBOOK.md`](RUNBOOK.md) for full operator procedures.
 - Executing repository `pytest` runs code inside target tests; do **not** run untrusted third-party repositories with executable verification on a sensitive host.
 - Same-user OS environment variables (`NIGHTSHIFT_ALLOW_LIVE_AI`) are guardrails, not multi-user authentication.
-- Provider free-tier quotas are governed externally; application counters (`omega: 12/12`, `tirion: 8/12`) are not provider billing guarantees.
-- Windows `tirion.exe` cancellation from WSL fails closed; six-hour unattended completion and official SonarQube Cloud main-branch verification remain pending separate execution/publication.
+- Provider free-tier quotas are governed externally; application counters (`omega: 12/12`, `tirion: 10/12` current; `8/12` pre-11.3 baseline) are not provider billing guarantees.
+- Windows `tirion.exe` cancellation from WSL fails closed; six-hour execution evidence reflects offline deterministic runs (`sess-20261221T020006Z-337ad9`), live Tirion code generation (`PRP-ENG-29DF296C-0E184D`) stopped at `verification_failed` after isolated Docker build failure, and official SonarQube Cloud main-branch verification remains pending final Git publication.
 
 ## Resource Requirements & Troubleshooting
 

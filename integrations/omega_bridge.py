@@ -3,11 +3,13 @@
 import os
 import re
 import sys
+import time
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from agents.audit import record_event, record_structured_event
+from agents.audit import record_structured_event
 from agents.contracts import (
     AgentHandoffContract,
     ApprovedScope,
@@ -145,6 +147,8 @@ def run_omega_coordinated_workflow(
     workspace: Path | None = None,
     checkpoint_path: str | None = None,
     authorize_live: bool = False,
+    scheduler_session_id: str | None = None,
+    repo_id: str = "nightops-ai",
 ) -> dict[str, Any]:
     """Coordinate a task through the Omega workflow runtime with persistent state."""
     checkpoint()
@@ -230,6 +234,10 @@ def run_omega_coordinated_workflow(
         safe_desc,
         "--python",
         sys.executable,
+        "--session-id",
+        str(scheduler_session_id or session.session_id),
+        "--repo-id",
+        str(repo_id or "nightops-ai"),
     ]
     for rel_path in safe_approved_files:
         command.extend(["--approved-file", rel_path])
@@ -258,13 +266,56 @@ def run_omega_coordinated_workflow(
         child_env.pop("NIGHTSHIFT_ALLOW_LIVE_AI", None)
         child_env.update(worker_child_env(child_env))
 
-    completed = run_process(
-        command,
-        cwd=ws,
-        env=child_env,
-        timeout=300,
-        check=True,
+    exec_mode_label = "live" if mode == "live" else "offline_deterministic"
+    started_at_iso = datetime.now(UTC).isoformat()
+    started_mono = time.monotonic()
+    log_target = ws / "logs" / "events.jsonl"
+    store.mark_stage_started(
+        task_id,
+        "repo_inspection" if mode != "resume" else "omega_coordination",
+        agent="orchestrator",
+        execution_mode=exec_mode_label,
     )
+    record_structured_event(
+        task_id=task_id,
+        session_id=str(scheduler_session_id or session.session_id),
+        repo_id=repo_id,
+        event="omega_workflow_started",
+        agent="orchestrator",
+        stage="omega_coordination",
+        execution_mode=exec_mode_label,
+        started_at=started_at_iso,
+        outcome="running",
+        details=f"mode={mode} approved_files={len(safe_approved_files)}",
+        log_file=log_target,
+    )
+
+    try:
+        completed = run_process(
+            command,
+            cwd=ws,
+            env=child_env,
+            timeout=300,
+            check=True,
+        )
+    except Exception as exc:
+        record_structured_event(
+            task_id=task_id,
+            session_id=str(scheduler_session_id or session.session_id),
+            repo_id=repo_id,
+            event="omega_workflow_failed",
+            agent="orchestrator",
+            stage="omega_coordination",
+            execution_mode=exec_mode_label,
+            started_at=started_at_iso,
+            completed_at=datetime.now(UTC).isoformat(),
+            duration_seconds=round(time.monotonic() - started_mono, 3),
+            outcome="failed",
+            error_reason=type(exc).__name__,
+            log_file=log_target,
+        )
+        raise
+
     parsed = validate_agent_output_envelope(
         completed.stdout,
         required_keys={"ok", "taskId", "workflowRunId", "status", "steps"},
@@ -301,11 +352,22 @@ def run_omega_coordinated_workflow(
         result_payload=parsed,
         final_status="awaiting_approval" if parsed["status"] == "waiting" else "running",
     )
-    record_event(
-        task_id,
-        "workflow_resumed" if mode == "resume" else "omega_workflow_executed",
-        "orchestrator",
-        f"run_id={parsed['workflowRunId']} mode={mode} status={parsed['status']}",
+    record_structured_event(
+        task_id=task_id,
+        session_id=str(scheduler_session_id or session.session_id),
+        workflow_run_id=str(parsed["workflowRunId"]),
+        repo_id=repo_id,
+        event="workflow_resumed" if mode == "resume" else "omega_workflow_executed",
+        agent="orchestrator",
+        stage="human_approval" if parsed["status"] == "waiting" else "omega_coordination",
+        execution_mode=exec_mode_label,
+        started_at=started_at_iso,
+        completed_at=datetime.now(UTC).isoformat(),
+        duration_seconds=round(time.monotonic() - started_mono, 3),
+        checkpoint_sequence=cp_seq,
+        outcome=str(parsed["status"]),
+        details=f"run_id={parsed['workflowRunId']} mode={mode} status={parsed['status']}",
+        log_file=log_target,
     )
     return {
         "session_id": session.session_id,
@@ -425,7 +487,11 @@ def run_discovered_task_through_omega(
     mode: str = "dry-run",
     state_store: WorkflowStateStore | None = None,
     prepare_proposal: bool = True,
+    proposed_contents: dict[str, str] | None = None,
+    remediation_source: str | None = None,
     isolated_checker: Any = None,
+    scheduler_session_id: str | None = None,
+    repo_id: str | None = None,
 ) -> dict[str, Any]:
     """Execute a discovered backlog task through the native Omega five-agent runtime."""
     checkpoint()
@@ -434,6 +500,7 @@ def run_discovered_task_through_omega(
 
     ws = (workspace or ROOT).resolve()
     task_id = str(task["task_id"])
+    effective_repo_id = str(repo_id or task.get("repo_id") or "nightops-ai")
     allowed_files = tuple(str(f) for f in (task.get("allowed_files") or []) if isinstance(f, str))
     description = (
         f"[{task.get('category', 'engineering')}] {task.get('objective', 'Inspect discovered finding')} "
@@ -447,14 +514,23 @@ def run_discovered_task_through_omega(
         mode=mode,
         state_store=state_store,
         workspace=ws,
+        scheduler_session_id=scheduler_session_id,
+        repo_id=effective_repo_id,
     )
 
+    omega_run_id = str((omega_result.get("omega_output") or {}).get("workflowRunId") or "")
+    finding_refs = list(task.get("finding_references") or [])
     proposal_doc = None
     if prepare_proposal:
         proposal_doc = verify_and_create_proposal(
             task=task,
             repo_root=ws,
             session_id=str(omega_result["session_id"]),
+            proposed_contents=proposed_contents,
+            remediation_source=remediation_source,
+            workflow_run_id=omega_run_id or None,
+            finding_id=finding_refs[0] if finding_refs else None,
+            source_revision=task.get("baseline_commit"),
             isolated_checker=isolated_checker,
             proposals_dir=ws / "logs" / "change-proposals",
             index_file=ws / "logs" / "proposals-index.json",
@@ -482,13 +558,20 @@ def run_discovered_task_through_omega(
 
     record_structured_event(
         task_id=task_id,
+        session_id=str(scheduler_session_id or omega_result["session_id"]),
+        workflow_run_id=str((omega_result.get("omega_output") or {}).get("workflowRunId") or ""),
+        repo_id=effective_repo_id,
         event="discovered_task_omega_completed",
         agent="orchestrator",
+        stage="final_verification",
+        execution_mode="live" if mode == "live" else "offline_deterministic",
         task_source="discovery_backlog",
+        outcome=str((proposal_doc or {}).get("status") or "completed"),
         human_approval_status=(proposal_doc or {}).get("status", "awaiting_approval"),
         changed_files=(proposal_doc or {}).get("changed_files", []),
         diff_summary=(proposal_doc or {}).get("diff_summary", {}),
         budget_usage=unified_budget_status(),
+        log_file=ws / "logs" / "events.jsonl",
     )
     return {
         "ok": True,

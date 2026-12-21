@@ -22,6 +22,7 @@ from agents.workflow import ROOT
 from agents.workflow_state import WorkflowStateStore
 from integrations.budget import unified_budget_status
 from integrations.control import checkpoint
+from integrations.process import run_process
 from integrations.sonar import SonarAdapter, SonarError
 from integrations.tirion_worker import IsolatedTirionWorker, TirionTaskRequest
 
@@ -396,31 +397,85 @@ class QualityGatePipeline:
             verification_passed = True
 
             # Stage 10: Human review readiness (local proposal only, never auto-merge)
+            from agents.proposals import (
+                compute_manifest_sha256,
+                save_proposal_artifact,
+            )
+
+            now_iso = datetime.now(UTC).isoformat()
+            repo_id = str(getattr(proposal, "repo_id", None) or self.workspace.name or "nightops-ai")
+            source_rev: str | None = None
+            try:
+                rev_proc = run_process(
+                    ["git", "-C", str(self.workspace), "rev-parse", "HEAD"],
+                    cwd=self.workspace,
+                    timeout=10,
+                    check=False,
+                )
+                if rev_proc.returncode == 0 and rev_proc.stdout.strip():
+                    source_rev = rev_proc.stdout.strip()[:16]
+            except (OSError, ValueError, RuntimeError):
+                pass
+
+            proposal_id = f"PRP-{proposal.task_id}-{session_id.replace(':', '-')}"
+            baseline_hashes = dict(validation.get("baseline_hashes", {}))
+            proposed_hashes = dict(validation.get("proposed_hashes", {}))
+            manifest_sha = compute_manifest_sha256(
+                proposal_id=proposal_id,
+                repo_id=repo_id,
+                baseline_hashes=baseline_hashes,
+                proposed_hashes=proposed_hashes,
+            )
+            diffs_map = dict(validation.get("diffs", {}))
             proposal_doc = {
                 "schema_version": 1,
-                "generated_at": datetime.now(UTC).isoformat(),
+                "proposal_id": proposal_id,
+                "generated_at": now_iso,
+                "created_at": now_iso,
+                "updated_at": now_iso,
                 "task_id": proposal.task_id,
+                "repo_id": repo_id,
                 "session_id": session_id,
+                "workflow_run_id": getattr(proposal, "workflow_run_id", None),
+                "finding_id": proposal.issue_ids[0] if proposal.issue_ids else None,
+                "remediation_source": "tirion_isolated",
+                "generation_mode": "tirion_isolated",
+                "source_revision": source_rev,
                 "title": proposal.title,
                 "issue_ids": list(proposal.issue_ids),
                 "risk": proposal.risk.to_dict(),
+                "allowed_files": list(proposal.allowed_files),
                 "changed_files": changed_files,
-                "baseline_hashes": validation.get("baseline_hashes", {}),
-                "proposed_hashes": validation.get("proposed_hashes", {}),
+                "proposed_contents": dict(validation.get("proposed_contents", {})),
+                "baseline_hashes": baseline_hashes,
+                "proposed_hashes": proposed_hashes,
+                "manifest_sha256": manifest_sha,
                 "staged_proposal_dir": tirion_result.get("staged_proposal_dir"),
-                "diffs": validation.get("diffs", {}),
+                "diffs": diffs_map,
                 "diff_summary": validation.get("diff_summary", {}),
                 "stage_results": stage_results,
+                "validation_results": {
+                    "status": "passed",
+                    "isolated_checks": stage_results,
+                },
+                "security_review": stage_results.get("security_review", {"status": "review_passed"}),
                 "sonar_gate": gate_result,
                 "human_approval_required": True,
                 "auto_merge": False,
                 "auto_deploy": False,
-                "status": "awaiting_human_approval",
+                "stale": False,
+                "status": "awaiting_approval",
             }
-            saved = _save_change_proposal(self.proposals_dir, proposal.task_id, proposal_doc)
+            saved = save_proposal_artifact(
+                proposal_doc,
+                proposals_dir=self.proposals_dir,
+                index_file=self.proposals_dir.parent / "proposals-index.json",
+                lock_path=self.proposals_dir.parent / "proposals.lock",
+            )
             proposal_path = str(saved)
             stage_results["human_review_readiness"] = {
                 "status": "passed",
+                "proposal_id": proposal_id,
                 "proposal_file": proposal_path,
             }
             status = "awaiting_human_approval"
