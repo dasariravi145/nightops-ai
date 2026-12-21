@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import stat
 import sys
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -18,6 +19,7 @@ from agents.dashboard_contracts import (
     render_morning_report_csv,
     render_morning_report_markdown,
 )
+from agents.safety import _is_link_or_reparse
 from integrations import control
 
 ROOT = Path(__file__).resolve().parent
@@ -27,6 +29,13 @@ DEFAULT_PORT = 8765
 MAX_RESPONSE_BYTES = 512 * 1024
 ALLOWED_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
+_TRUSTED_ASSET_SPECS: tuple[tuple[str, str], ...] = (
+    ("index.html", "text/html; charset=utf-8"),
+    ("styles.css", "text/css; charset=utf-8"),
+    ("theme-init.js", "text/javascript; charset=utf-8"),
+    ("app.js", "text/javascript; charset=utf-8"),
+)
+
 STATIC_ASSETS: dict[str, tuple[str, str]] = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/index.html": ("index.html", "text/html; charset=utf-8"),
@@ -34,6 +43,17 @@ STATIC_ASSETS: dict[str, tuple[str, str]] = {
     "/theme-init.js": ("theme-init.js", "text/javascript; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
 }
+
+ALLOWED_RESPONSE_CONTENT_TYPES = frozenset(
+    {
+        "text/html; charset=utf-8",
+        "text/css; charset=utf-8",
+        "text/javascript; charset=utf-8",
+        "application/json; charset=utf-8",
+        "text/markdown; charset=utf-8",
+        "text/csv; charset=utf-8",
+    }
+)
 
 CSP_HEADER = (
     "default-src 'self'; "
@@ -108,6 +128,66 @@ def _has_unsafe_path_tokens(raw_target: str) -> bool:
     return False
 
 
+def _read_regular_asset_bytes(asset_path: Path) -> bytes:
+    """Read a non-symlink regular file without following POSIX symlinks."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(asset_path, flags)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise PermissionError("Static dashboard asset must be a regular file.")
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            block = os.read(fd, 65536)
+            if not block:
+                break
+            chunks.append(block)
+            total += len(block)
+            if total > MAX_RESPONSE_BYTES + 1:
+                break
+        return b"".join(chunks)
+    finally:
+        os.close(fd)
+
+
+def _load_trusted_static_assets(
+    assets_dir: Path,
+) -> dict[str, tuple[bytes | None, str, str | None]]:
+    """Preload explicitly allowlisted static dashboard assets with symlink/containment checks."""
+    if _is_link_or_reparse(assets_dir):
+        raise PermissionError("Dashboard assets directory cannot be a symlink or junction.")
+    resolved_dir = assets_dir.resolve()
+    if _is_link_or_reparse(resolved_dir):
+        raise PermissionError("Resolved dashboard assets directory cannot be a symlink.")
+
+    loaded: dict[str, tuple[bytes | None, str, str | None]] = {}
+    for asset_name, mime_type in _TRUSTED_ASSET_SPECS:
+        raw_path = resolved_dir / asset_name
+        if not raw_path.exists():
+            loaded[asset_name] = (None, mime_type, "asset_not_found")
+            continue
+        if _is_link_or_reparse(raw_path):
+            loaded[asset_name] = (None, mime_type, "asset_not_found")
+            continue
+        resolved = raw_path.resolve()
+        if (
+            not resolved.is_relative_to(resolved_dir)
+            or resolved.parent != resolved_dir
+            or resolved.name != asset_name
+            or not resolved.is_file()
+        ):
+            loaded[asset_name] = (None, mime_type, "asset_not_found")
+            continue
+        try:
+            content = _read_regular_asset_bytes(resolved)
+        except (OSError, PermissionError):
+            loaded[asset_name] = (None, mime_type, "asset_read_failed")
+            continue
+        loaded[asset_name] = (content, mime_type, None)
+    return loaded
+
+
 class DashboardHTTPServer(ThreadingHTTPServer):
     """Loopback-only HTTP server carrying immutable workspace configuration."""
 
@@ -124,7 +204,10 @@ class DashboardHTTPServer(ThreadingHTTPServer):
         allow_preview: bool = False,
     ) -> None:
         self.workspace = workspace.resolve()
+        if _is_link_or_reparse(assets_dir):
+            raise PermissionError("Dashboard assets directory cannot be a symlink or junction.")
         self.assets_dir = assets_dir.resolve()
+        self.static_assets = _load_trusted_static_assets(self.assets_dir)
         self.allow_preview = allow_preview
         super().__init__(server_address, handler_cls)
 
@@ -157,6 +240,11 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         head_only: bool = False,
         extra_headers: dict[str, str] | None = None,
     ) -> None:
+        if content_type not in ALLOWED_RESPONSE_CONTENT_TYPES:
+            raise ValueError("Unsupported response content type.")
+        if not isinstance(body, bytes):
+            raise TypeError("Response body must be immutable bytes.")
+
         if len(body) > MAX_RESPONSE_BYTES:
             payload = json.dumps({"error": "response_too_large"}).encode("utf-8")
             self.send_response(HTTPStatus.INTERNAL_SERVER_ERROR)
@@ -168,11 +256,17 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 self.wfile.write(payload)
             return
 
-        self.send_response(status)
-        self._send_security_headers()
+        sanitized_headers: list[tuple[str, str]] = []
         if extra_headers:
             for key, val in extra_headers.items():
-                self.send_header(key, val)
+                if any(ch in key or ch in val for ch in ("\r", "\n", "\x00")):
+                    raise ValueError("Invalid response header characters.")
+                sanitized_headers.append((key, val))
+
+        self.send_response(status)
+        self._send_security_headers()
+        for key, val in sanitized_headers:
+            self.send_header(key, val)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -182,7 +276,15 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
     def _send_json(
         self, status: int, data: dict[str, Any], *, head_only: bool = False
     ) -> None:
-        encoded = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        text = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+        safe_text = (
+            text.replace("&", "\\u0026")
+            .replace("<", "\\u003c")
+            .replace(">", "\\u003e")
+            .replace("\u2028", "\\u2028")
+            .replace("\u2029", "\\u2029")
+        )
+        encoded = safe_text.encode("utf-8")
         self._write_bytes(
             status,
             encoded,
@@ -271,8 +373,13 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             return
 
         if route == "/api/morning-report":
-            report = build_morning_report_document(srv.workspace, preview_demo=preview_requested)
             fmt = query.get("format", ["json"])[0].lower()
+            if fmt not in {"json", "markdown", "csv"}:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST, {"error": "invalid_format"}, head_only=head_only
+                )
+                return
+            report = build_morning_report_document(srv.workspace, preview_demo=preview_requested)
             if fmt == "markdown":
                 md = render_morning_report_markdown(report).encode("utf-8")
                 self._write_bytes(
@@ -307,20 +414,29 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"}, head_only=head_only)
 
     def _serve_static(self, route: str, *, head_only: bool) -> None:
-        filename, content_type = STATIC_ASSETS[route]
-        srv: DashboardHTTPServer = self.server  # type: ignore[assignment]
-        candidate = (srv.assets_dir / filename).resolve()
-        if not candidate.is_relative_to(srv.assets_dir) or not candidate.is_file():
-            self._send_json(HTTPStatus.NOT_FOUND, {"error": "asset_not_found"}, head_only=head_only)
+        if route in {"/", "/index.html"}:
+            asset_key = "index.html"
+        elif route == "/styles.css":
+            asset_key = "styles.css"
+        elif route == "/theme-init.js":
+            asset_key = "theme-init.js"
+        elif route == "/app.js":
+            asset_key = "app.js"
+        else:
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"}, head_only=head_only)
             return
-        try:
-            content = candidate.read_bytes()
-        except OSError:
+
+        srv: DashboardHTTPServer = self.server  # type: ignore[assignment]
+        content, content_type, err_code = srv.static_assets[asset_key]
+        if err_code == "asset_read_failed":
             self._send_json(
                 HTTPStatus.INTERNAL_SERVER_ERROR,
                 {"error": "asset_read_failed"},
                 head_only=head_only,
             )
+            return
+        if err_code is not None or content is None:
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "asset_not_found"}, head_only=head_only)
             return
         self._write_bytes(HTTPStatus.OK, content, content_type, head_only=head_only)
 

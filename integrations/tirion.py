@@ -60,6 +60,10 @@ def run_tirion(prompt: str) -> str:
     """Run a bounded Tirion planning task."""
     if os.environ.get("NIGHTSHIFT_OFFLINE_ONLY") == "1":
         raise PermissionError("Live Tirion invocation blocked in offline mode.")
+    if not isinstance(prompt, str) or not prompt.strip() or "\x00" in prompt:
+        raise ValueError("Tirion prompt must be a non-empty string without null bytes.")
+    if prompt.lstrip().startswith("-"):
+        raise ValueError("Tirion prompt must not begin with an option flag prefix.")
     root = Path(__file__).resolve().parent.parent
     windows_root = _workspace_arg(root)
 
@@ -106,8 +110,14 @@ def build_coding_command(
     result_file: Path | None = None,
 ) -> list[str]:
     """Build a restricted, shell-free, network-free Tirion build invocation."""
+    if not isinstance(prompt, str) or not prompt.strip() or "\x00" in prompt:
+        raise ValueError("Tirion coding prompt must be a non-empty string without null bytes.")
+    if prompt.lstrip().startswith("-"):
+        raise ValueError("Tirion coding prompt must not begin with an option flag prefix.")
     executable = resolve_tirion_executable()
     workspace_arg = _workspace_arg(workspace)
+    if workspace_arg.startswith("-"):
+        raise PermissionError("Invalid Tirion workspace argument.")
     command = [
         str(executable),
         "--cd",

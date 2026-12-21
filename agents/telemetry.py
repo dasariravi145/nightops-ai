@@ -533,10 +533,13 @@ def _save_telemetry_atomic(workspace: Path, data: dict[str, Any]) -> None:
 
 
 def _resolve_git_revision(workspace: Path) -> str | None:
+    resolved_ws = workspace.resolve()
+    if not resolved_ws.is_dir() or str(resolved_ws).startswith("-"):
+        return None
     try:
         proc = run_process(
-            ["git", "-C", str(workspace), "rev-parse", "HEAD"],
-            cwd=workspace,
+            ["git", "-C", str(resolved_ws), "rev-parse", "HEAD"],
+            cwd=resolved_ws,
             timeout=10,
             check=False,
         )

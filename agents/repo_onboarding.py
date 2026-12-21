@@ -280,10 +280,13 @@ def select_repository_adapter(repo_root: Path) -> RepositoryAdapter:
 
 def inspect_git_repository(repo_root: Path, *, require_git: bool = True) -> dict[str, Any]:
     """Validate and inspect local Git state without executing repository hooks/scripts."""
+    resolved_root = repo_root.resolve()
+    if str(resolved_root).startswith("-"):
+        raise RepositoryOnboardingError("Unsafe repository root path.")
     try:
         inside = run_process(
-            ["git", "-C", str(repo_root), "rev-parse", "--is-inside-work-tree"],
-            cwd=repo_root,
+            ["git", "-C", str(resolved_root), "rev-parse", "--is-inside-work-tree"],
+            cwd=resolved_root,
             timeout=15,
             check=True,
         )

@@ -250,9 +250,13 @@ def _run_default_isolated_checks(
     if py_changed:
         verification_scope = "isolated_ast_and_ruff"
         try:
-            ruff_targets = [f for f in changed_files if f.endswith(".py")]
+            ruff_targets = [
+                f
+                for f in changed_files
+                if f.endswith(".py") and not f.startswith("-") and ".." not in Path(f).parts
+            ]
             ruff_proc = run_process(
-                [sys.executable, "-m", "ruff", "check", *ruff_targets],
+                [sys.executable, "-m", "ruff", "check", "--", *ruff_targets],
                 cwd=isolated_root,
                 timeout=30,
                 check=False,

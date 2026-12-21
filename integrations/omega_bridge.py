@@ -1,6 +1,7 @@
 """Python bridge to the official Future AGI Omega Node.js ESM runtime."""
 
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,7 @@ from agents.platform_compat import (
 )
 from agents.proposals import verify_and_create_proposal
 from agents.quality_pipeline import QualityGatePipeline
+from agents.safety import safe_target
 from agents.tester import Tester
 from agents.workflow_state import (
     DEFAULT_STAGES,
@@ -182,19 +184,40 @@ def run_omega_coordinated_workflow(
             f"packages={runtime_info['packages_installed']}."
         )
 
+    safe_task_id = str(task_id or "").strip()
+    if not safe_task_id or safe_task_id.startswith("-") or not re.fullmatch(
+        r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$", safe_task_id
+    ):
+        raise ValueError("Invalid task_id for Omega coordination.")
+
+    safe_desc = " ".join(str(description or "").replace("\x00", "").splitlines()).strip()
+    if not safe_desc:
+        safe_desc = "Inspect repository health"
+    if safe_desc.startswith("-"):
+        safe_desc = f"Task: {safe_desc.lstrip('- ') or 'Inspect repository health'}"
+
+    safe_approved_files: list[str] = []
+    for rel_path in approved_files:
+        if not isinstance(rel_path, str) or not rel_path or rel_path.startswith("-"):
+            raise PermissionError("Invalid approved file path for Omega workflow.")
+        normalized = safe_target(str(ws), rel_path).resolve().relative_to(ws).as_posix()
+        if normalized.startswith("-"):
+            raise PermissionError("Invalid approved file path for Omega workflow.")
+        safe_approved_files.append(normalized)
+
     command = [
         runtime_info["node_executable"],
         str(OMEGA_ENTRYPOINT),
         "--mode",
         mode,
         "--task-id",
-        task_id,
+        safe_task_id,
         "--description",
-        description,
+        safe_desc,
         "--python",
         sys.executable,
     ]
-    for rel_path in approved_files:
+    for rel_path in safe_approved_files:
         command.extend(["--approved-file", rel_path])
     if query_sonar:
         command.append("--query-sonar")

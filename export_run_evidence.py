@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -14,8 +16,120 @@ from agents.dashboard_contracts import (
     render_morning_report_markdown,
 )
 from agents.proposals import load_proposals_index
+from agents.safety import PROTECTED_DIRS, _is_link_or_reparse
 from agents.session_accounting import load_sessions_ledger
 from integrations.control import ROOT
+
+_SESSION_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
+_SAFE_IN_REPO_EXPORT_ROOTS = frozenset({"runs", "exports", "sandbox"})
+_FORBIDDEN_IN_REPO_DIRS = PROTECTED_DIRS | {
+    "agents",
+    "integrations",
+    "dashboard",
+    "omega_runtime",
+    "tests",
+    "specs",
+    "tasks",
+    "scripts",
+    "docs",
+    "configs",
+    ".github",
+}
+
+
+def _validate_session_id(session_id: str) -> str:
+    """Validate session_id against path separators, traversal tokens, and control chars."""
+    if (
+        not isinstance(session_id, str)
+        or ".." in session_id
+        or not _SESSION_ID_RE.fullmatch(session_id)
+    ):
+        raise ValueError("Invalid session_id format.")
+    return session_id
+
+
+def _validate_export_workspace(workspace: Path) -> Path:
+    """Validate workspace directory and ensure logs/sessions.json is not symlinked."""
+    raw = str(workspace)
+    if not raw or "\x00" in raw or ".." in Path(raw).parts:
+        raise PermissionError("Unsafe workspace path.")
+    if _is_link_or_reparse(workspace):
+        raise PermissionError("Symlinked or junction workspace is not allowed.")
+    ws = workspace.resolve()
+    if not ws.is_dir() or _is_link_or_reparse(ws):
+        raise ValueError("Workspace must be an existing directory.")
+    logs_dir = ws / "logs"
+    sessions_file = logs_dir / "sessions.json"
+    if _is_link_or_reparse(logs_dir) or _is_link_or_reparse(sessions_file):
+        raise PermissionError("Symlinked logs or session ledger is not allowed.")
+    if sessions_file.exists():
+        resolved_sessions = sessions_file.resolve()
+        if not resolved_sessions.is_relative_to(ws) or not resolved_sessions.is_file():
+            raise PermissionError("Session ledger must remain inside workspace.")
+    return ws
+
+
+def _check_no_link_ancestors_under(base: Path, target: Path) -> None:
+    """Ensure no existing path segment from base down to target is a symlink or junction."""
+    rel = target.relative_to(base)
+    cur = base
+    for part in rel.parts:
+        cur = cur / part
+        if cur.exists() and _is_link_or_reparse(cur):
+            raise PermissionError("Symlinks and junctions are not allowed in export path.")
+
+
+def _validate_export_out_dir(out_dir: Path, ws: Path) -> Path:
+    """Enforce traversal, symlink, protected-path, and final-run overwrite protections."""
+    raw = str(out_dir)
+    if not raw or "\x00" in raw or ".." in Path(raw).parts:
+        raise PermissionError("Unsafe export destination path.")
+    if _is_link_or_reparse(out_dir):
+        raise PermissionError("Symlinked or junction export directory is not allowed.")
+
+    resolved_out = out_dir.resolve()
+    if resolved_out.parent == resolved_out:
+        raise PermissionError("Cannot export evidence to filesystem root.")
+    if resolved_out == Path.home().resolve():
+        raise PermissionError("Cannot export evidence directly into home directory.")
+    if any(part.lower() in PROTECTED_DIRS for part in resolved_out.parts):
+        raise PermissionError("Cannot export evidence into protected directory.")
+
+    # Never allow overwriting historical final-run evidence in workspace or authoritative ROOT
+    for base in {ws, ROOT.resolve()}:
+        final_run_dir = (base / "runs" / "final-run").resolve()
+        if resolved_out == final_run_dir or resolved_out.is_relative_to(final_run_dir):
+            raise PermissionError("Refusing to modify or overwrite runs/final-run evidence.")
+        if resolved_out.is_relative_to(base):
+            if resolved_out == base:
+                raise PermissionError("Export destination cannot be workspace root.")
+            rel_parts = resolved_out.relative_to(base).parts
+            top = rel_parts[0].lower()
+            if top in _FORBIDDEN_IN_REPO_DIRS or top not in _SAFE_IN_REPO_EXPORT_ROOTS:
+                raise PermissionError("Unsafe export destination inside repository.")
+            if len(rel_parts) < 2:
+                raise PermissionError("In-repo export must target a named subdirectory.")
+            _check_no_link_ancestors_under(base, resolved_out)
+
+    return resolved_out
+
+
+def _safe_write_export_file(out_root: Path, filename: str, content: str) -> Path:
+    """Atomically write an export artifact inside out_root without following symlinks/hardlinks."""
+    target = out_root / filename
+    if _is_link_or_reparse(target):
+        raise PermissionError(f"Refusing symlinked export target: {filename}")
+    resolved = target.resolve()
+    if not resolved.is_relative_to(out_root) or resolved.parent != out_root:
+        raise PermissionError(f"Export file escapes destination directory: {filename}")
+    if resolved.exists() and (not resolved.is_file() or resolved.stat().st_nlink != 1):
+        raise PermissionError(f"Unsafe existing export target: {filename}")
+    tmp = out_root / f".{filename}.nightops.tmp"
+    if _is_link_or_reparse(tmp):
+        raise PermissionError(f"Refusing symlinked staging target: {tmp.name}")
+    tmp.write_text(content, encoding="utf-8")
+    os.replace(tmp, resolved)
+    return resolved
 
 
 def _sanitize_value(value: Any, ws: Path) -> Any:
@@ -41,15 +155,18 @@ def export_session_evidence(
     out_dir: Path,
 ) -> dict[str, Any]:
     """Export sanitized evidence bundle and SHA-256 manifest for one explicit session."""
-    ws = workspace.resolve()
+    safe_sid = _validate_session_id(session_id)
+    ws = _validate_export_workspace(workspace)
+    safe_out_dir = _validate_export_out_dir(out_dir, ws)
+
     ledger = load_sessions_ledger(ws / "logs" / "sessions.json")
     sessions = [s for s in ledger.get("sessions", []) if isinstance(s, dict)]
-    match = next((s for s in sessions if s.get("session_id") == session_id), None)
+    match = next((s for s in sessions if s.get("session_id") == safe_sid), None)
     if match is None:
-        raise ValueError(f"Session ID not found in logs/sessions.json: {session_id}")
+        raise ValueError(f"Session ID not found in logs/sessions.json: {safe_sid}")
 
     snap = build_command_center_snapshot(ws)
-    out_dir.mkdir(parents=True, exist_ok=True)
+    safe_out_dir.mkdir(parents=True, exist_ok=True)
 
     start_ts = str(match.get("started_at") or "")
     end_ts = str(match.get("stopped_at") or match.get("last_heartbeat") or "")
@@ -63,12 +180,13 @@ def export_session_evidence(
 
     files_written: dict[str, Path] = {}
 
-    summary_md = out_dir / "execution-summary.md"
-    summary_md.write_text(
+    summary_md = _safe_write_export_file(
+        safe_out_dir,
+        "execution-summary.md",
         "\n".join([
             "# NIGHTOPS AI — Sanitized Execution Summary",
             "",
-            f"- **Session ID:** `{session_id}`",
+            f"- **Session ID:** `{safe_sid}`",
             f"- **Mode:** `{match.get('mode')}`",
             f"- **Process State:** `{match.get('process_state')}`",
             f"- **Completion Reason:** `{match.get('completion_reason')}`",
@@ -78,25 +196,23 @@ def export_session_evidence(
             f"- **Configured Window Seconds:** `{match.get('configured_duration_seconds')}`",
             "",
         ]),
-        encoding="utf-8",
     )
     files_written["execution-summary.md"] = summary_md
 
-    log_path = out_dir / "execution-log.jsonl"
-    log_path.write_text(
+    log_path = _safe_write_export_file(
+        safe_out_dir,
+        "execution-log.jsonl",
         "".join(json.dumps(ev, sort_keys=True) + "\n" for ev in filtered_events),
-        encoding="utf-8",
     )
     files_written["execution-log.jsonl"] = log_path
 
-    report_md = out_dir / "morning-report.md"
-    report_md.write_text(
+    report_md = _safe_write_export_file(
+        safe_out_dir,
+        "morning-report.md",
         _sanitize_value(render_morning_report_markdown(snap["morning_report"]), ws),
-        encoding="utf-8",
     )
     files_written["morning-report.md"] = report_md
 
-    rec_path = out_dir / "recovery-evidence.json"
     rec_payload = _sanitize_value(
         {
             "session": match,
@@ -105,10 +221,13 @@ def export_session_evidence(
         },
         ws,
     )
-    rec_path.write_text(json.dumps(rec_payload, indent=2, sort_keys=True), encoding="utf-8")
+    rec_path = _safe_write_export_file(
+        safe_out_dir,
+        "recovery-evidence.json",
+        json.dumps(rec_payload, indent=2, sort_keys=True),
+    )
     files_written["recovery-evidence.json"] = rec_path
 
-    qual_path = out_dir / "quality-summary.json"
     qual_payload = _sanitize_value(
         {
             "overview_metrics": snap.get("overview_metrics"),
@@ -117,7 +236,11 @@ def export_session_evidence(
         },
         ws,
     )
-    qual_path.write_text(json.dumps(qual_payload, indent=2, sort_keys=True), encoding="utf-8")
+    qual_path = _safe_write_export_file(
+        safe_out_dir,
+        "quality-summary.json",
+        json.dumps(qual_payload, indent=2, sort_keys=True),
+    )
     files_written["quality-summary.json"] = qual_path
 
     manifest_entries = {
@@ -126,15 +249,18 @@ def export_session_evidence(
     }
     manifest = {
         "schema_version": 1,
-        "session_id": session_id,
+        "session_id": safe_sid,
         "is_six_hour_completed": bool(
             (match.get("measured_active_seconds") or 0) >= 21600
             and match.get("process_state") == "completed"
         ),
         "artifacts_sha256": manifest_entries,
     }
-    manifest_path = out_dir / "evidence-manifest.json"
-    manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
+    _safe_write_export_file(
+        safe_out_dir,
+        "evidence-manifest.json",
+        json.dumps(manifest, indent=2, sort_keys=True),
+    )
     return manifest
 
 
@@ -152,7 +278,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(json.dumps({"ok": True, **manifest}, indent=2, sort_keys=True))
         return 0
-    except (ValueError, OSError) as exc:
+    except (ValueError, PermissionError, OSError) as exc:
         print(json.dumps({"ok": False, "error": str(exc)}), file=sys.stderr)
         return 1
 
