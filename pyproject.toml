@@ -18,3 +18,24 @@ testpaths = ["tests"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+py-modules = [
+    "main",
+    "run_workflow",
+    "run_queue",
+    "run_scheduler",
+    "run_dashboard",
+    "run_onboarding",
+    "approve_proposal",
+    "export_run_evidence"
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["agents", "agents.*", "integrations", "integrations.*", "omega_runtime", "omega_runtime.*"]
+namespaces = true
