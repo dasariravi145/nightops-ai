@@ -15,6 +15,9 @@ from integrations.process import run_process
 
 ROOT = Path(__file__).resolve().parent.parent
 HOST = "http://localhost:9000"
+DEFAULT_PUBLIC_CLOUD_HOST = "https://sonarqube.us"
+DEFAULT_PUBLIC_CLOUD_ORGANIZATION = "dasariravi145"
+DEFAULT_PUBLIC_CLOUD_PROJECT_KEY = "dasariravi145_nightops-ai"
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 DOCKER_LOCAL_HOSTS = frozenset({"host.docker.internal", "nightops-sonarqube"})
 CLOUD_HOSTS = frozenset({
@@ -205,6 +208,225 @@ def normalize_sonar_issue(
         "description_fenced": fenced_message,
         "status": status,
         "source_mode": source_mode,
+    }
+
+
+def format_sonar_rating(raw_value: Any) -> str | None:
+    """Map numeric SonarQube rating (1.0..5.0) to letter grade (A..E)."""
+    if raw_value is None or raw_value == "":
+        return None
+    text = str(raw_value).strip().upper()
+    if text in {"A", "B", "C", "D", "E"}:
+        return text
+    try:
+        num = round(float(text))
+    except (ValueError, TypeError):
+        return None
+    return {1: "A", 2: "B", 3: "C", 4: "D", 5: "E"}.get(num)
+
+
+def build_sonar_cloud_project_url(
+    project_key: str = DEFAULT_PUBLIC_CLOUD_PROJECT_KEY,
+    host_url: str = DEFAULT_PUBLIC_CLOUD_HOST,
+) -> str:
+    """Build validated HTTPS SonarQube Cloud overview URL."""
+    safe_host = validate_trusted_sonar_host(host_url)
+    if not is_sonar_cloud_host(safe_host):
+        raise SonarAuthError("Cloud project URL must target a trusted SonarQube Cloud host.")
+    from urllib.parse import quote
+
+    return f"{safe_host}/project/overview?id={quote(project_key.strip(), safe='_-.')}"
+
+
+def _public_http_get_json(url: str, *, params: dict[str, Any], timeout: int = 8) -> dict[str, Any]:
+    """Perform unauthenticated read-only GET strictly to trusted HTTPS SonarQube Cloud hosts."""
+    if requests is None:
+        raise SonarUnavailableError("requests package is required for SonarQube Cloud queries.")
+    parsed = urlsplit(url)
+    if parsed.scheme != "https" or not is_sonar_cloud_host(url):
+        raise SonarAuthError("Public SonarQube Cloud request restricted to trusted HTTPS Cloud hosts.")
+    try:
+        response = requests.get(
+            url,
+            params=params,
+            timeout=timeout,
+            headers={"Accept": "application/json", "User-Agent": "nightops-ai-dashboard/1.0"},
+        )
+    except Exception as exc:
+        raise SonarUnavailableError(f"SonarQube Cloud request failed: {type(exc).__name__}") from exc
+
+    status_code = getattr(response, "status_code", 200)
+    if status_code in (401, 403):
+        raise SonarAuthError(f"SonarQube Cloud endpoint requires authorization ({status_code}).")
+    if status_code >= 500:
+        raise SonarUnavailableError(f"SonarQube Cloud service unavailable ({status_code}).")
+    if status_code >= 400:
+        raise SonarMalformedResponseError(f"SonarQube Cloud rejected request ({status_code}).")
+    try:
+        data = response.json()
+    except Exception as exc:
+        raise SonarMalformedResponseError("SonarQube Cloud returned invalid JSON.") from exc
+    if not isinstance(data, dict):
+        raise SonarMalformedResponseError("SonarQube Cloud response root must be a JSON object.")
+    return data
+
+
+def _extract_new_period_value(item: dict[str, Any]) -> Any:
+    period = item.get("period")
+    if isinstance(period, dict) and "value" in period:
+        return period.get("value")
+    periods = item.get("periods")
+    if isinstance(periods, list):
+        for entry in periods:
+            if isinstance(entry, dict) and entry.get("index") == 1 and "value" in entry:
+                return entry.get("value")
+        if periods and isinstance(periods[0], dict) and "value" in periods[0]:
+            return periods[0].get("value")
+    return None
+
+
+def fetch_public_cloud_snapshot(
+    *,
+    host_url: str = DEFAULT_PUBLIC_CLOUD_HOST,
+    project_key: str = DEFAULT_PUBLIC_CLOUD_PROJECT_KEY,
+    organization: str = DEFAULT_PUBLIC_CLOUD_ORGANIZATION,
+    timeout: int = 8,
+) -> dict[str, Any]:
+    """Read public official SonarQube Cloud status without sending any credentials."""
+    safe_host = validate_trusted_sonar_host(host_url)
+    if not is_sonar_cloud_host(safe_host):
+        raise SonarAuthError("Public Cloud snapshot restricted to trusted SonarQube Cloud hosts.")
+    project_url = build_sonar_cloud_project_url(project_key=project_key, host_url=safe_host)
+    gate_data = _public_http_get_json(
+        f"{safe_host}/api/qualitygates/project_status",
+        params={"projectKey": project_key},
+        timeout=timeout,
+    )
+    project_status = gate_data.get("projectStatus")
+    if not isinstance(project_status, dict) or not project_status.get("status"):
+        raise SonarMalformedResponseError("Cloud quality gate missing 'projectStatus.status'.")
+    raw_status = str(project_status["status"]).upper()
+    conditions = []
+    for cond in project_status.get("conditions") or []:
+        if isinstance(cond, dict):
+            conditions.append(
+                {
+                    "metric": str(cond.get("metricKey") or ""),
+                    "status": str(cond.get("status") or ""),
+                    "comparator": str(cond.get("comparator") or ""),
+                    "threshold": str(cond.get("errorThreshold") or ""),
+                    "actual": str(cond.get("actualValue") or ""),
+                }
+            )
+
+    metric_keys = (
+        "coverage",
+        "new_coverage",
+        "duplicated_lines_density",
+        "new_duplicated_lines_density",
+        "security_rating",
+        "new_security_rating",
+        "reliability_rating",
+        "new_reliability_rating",
+        "sqale_rating",
+        "new_maintainability_rating",
+        "bugs",
+        "vulnerabilities",
+        "code_smells",
+        "security_hotspots",
+        "new_violations",
+        "violations",
+    )
+    measures: dict[str, Any] = {}
+    new_measures: dict[str, Any] = {}
+    try:
+        mdata = _public_http_get_json(
+            f"{safe_host}/api/measures/component",
+            params={"component": project_key, "metricKeys": ",".join(metric_keys)},
+            timeout=timeout,
+        )
+        comp = mdata.get("component") or {}
+        for item in comp.get("measures") or []:
+            if not isinstance(item, dict):
+                continue
+            key = str(item.get("metric") or "").strip()
+            if not key:
+                continue
+            if "value" in item:
+                measures[key] = item.get("value")
+            new_val = _extract_new_period_value(item)
+            if new_val is not None:
+                new_measures[key] = new_val
+    except (SonarError, ValueError):
+        pass
+
+    analyzed_at = None
+    analyzed_commit = None
+    try:
+        adata = _public_http_get_json(
+            f"{safe_host}/api/project_analyses/search",
+            params={"project": project_key, "ps": 1},
+            timeout=timeout,
+        )
+        analyses = adata.get("analyses") or []
+        if analyses and isinstance(analyses[0], dict):
+            analyzed_at = analyses[0].get("date")
+            rev = analyses[0].get("revision")
+            if isinstance(rev, str) and rev.strip():
+                analyzed_commit = rev.strip()
+    except (SonarError, ValueError):
+        pass
+
+    issues_items: list[dict[str, Any]] = []
+    issues_total = 0
+    try:
+        idata = _public_http_get_json(
+            f"{safe_host}/api/issues/search",
+            params={"componentKeys": project_key, "resolved": "false", "ps": 50},
+            timeout=timeout,
+        )
+        raw_issues = idata.get("issues") or []
+        issues_total = int(idata.get("total") or len(raw_issues))
+        for raw_iss in raw_issues[:50]:
+            try:
+                issues_items.append(
+                    normalize_sonar_issue(
+                        raw_iss,
+                        project_key=project_key,
+                        source_mode="cloud",
+                    )
+                )
+            except SonarMalformedResponseError:
+                continue
+    except (SonarError, ValueError):
+        pass
+
+    return {
+        "source_mode": "cloud",
+        "configured": True,
+        "available": True,
+        "connection_status": "connected",
+        "status": "passed" if raw_status == "OK" else "blocked",
+        "host_url": safe_host,
+        "organization": organization,
+        "project_key": project_key,
+        "project_url": project_url,
+        "analyzed_at": analyzed_at,
+        "analyzed_commit": analyzed_commit,
+        "quality_gate": {
+            "source_mode": "cloud",
+            "project_key": project_key,
+            "raw_status": raw_status,
+            "passed": raw_status == "OK",
+            "status": "passed" if raw_status == "OK" else "blocked",
+            "conditions": conditions,
+        },
+        "measures": measures,
+        "new_measures": new_measures,
+        "security_rating": format_sonar_rating(measures.get("security_rating")),
+        "new_security_rating": format_sonar_rating(new_measures.get("new_security_rating")),
+        "issues_total": issues_total,
+        "issues_list": issues_items,
     }
 
 
@@ -474,9 +696,9 @@ class SonarAdapter:
                 continue
             if "value" in item:
                 metrics[key] = item.get("value")
-            period = item.get("period")
-            if isinstance(period, dict) and "value" in period:
-                new_metrics[key] = period.get("value")
+            new_val = _extract_new_period_value(item)
+            if new_val is not None:
+                new_metrics[key] = new_val
 
         return {
             "source_mode": "cloud" if self.cloud else "local",

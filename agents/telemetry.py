@@ -13,15 +13,21 @@ from typing import Any
 
 from agents.audit import sanitize_audit_value
 from integrations.process import run_process
-from integrations.sonar import HOST as DEFAULT_LOCAL_SONAR_HOST
 from integrations.sonar import (
+    DEFAULT_PUBLIC_CLOUD_HOST,
+    DEFAULT_PUBLIC_CLOUD_ORGANIZATION,
+    DEFAULT_PUBLIC_CLOUD_PROJECT_KEY,
     SonarAdapter,
     SonarError,
+    build_sonar_cloud_project_url,
+    fetch_public_cloud_snapshot,
+    format_sonar_rating,
     is_sonar_cloud_host,
     resolve_sonar_host,
     resolve_sonar_organization,
     resolve_sonar_project_key,
 )
+from integrations.sonar import HOST as DEFAULT_LOCAL_SONAR_HOST
 
 TELEMETRY_SCHEMA_VERSION = 1
 MAX_OBSERVATIONS = 120
@@ -445,8 +451,9 @@ def probe_sonarqube_telemetry(
     workspace: Path,
     *,
     token: str | None = None,
+    probe_public_cloud: bool = False,
 ) -> dict[str, Any]:
-    """Query local SonarQube and (only if configured) SonarQube Cloud separately."""
+    """Query local SonarQube and official SonarQube Cloud separately."""
     _ = workspace
     project_key = resolve_sonar_project_key()
     env_host = os.environ.get("SONAR_HOST_URL", "").strip()
@@ -466,6 +473,21 @@ def probe_sonarqube_telemetry(
 
     cloud_org = resolve_sonar_organization()
     cloud_configured = bool(is_sonar_cloud_host(resolve_sonar_host()) and cloud_org)
+    public_cloud_key = (
+        os.environ.get("SONAR_CLOUD_PROJECT_KEY", "").strip()
+        or DEFAULT_PUBLIC_CLOUD_PROJECT_KEY
+    )
+    public_cloud_host = (
+        resolve_sonar_host()
+        if is_sonar_cloud_host(resolve_sonar_host())
+        else DEFAULT_PUBLIC_CLOUD_HOST
+    )
+    public_cloud_org = cloud_org or DEFAULT_PUBLIC_CLOUD_ORGANIZATION
+    project_url = build_sonar_cloud_project_url(
+        project_key=public_cloud_key,
+        host_url=public_cloud_host,
+    )
+
     if cloud_configured:
         cloud_result = _probe_single_sonar_target(
             host_url=resolve_sonar_host(),
@@ -474,22 +496,109 @@ def probe_sonarqube_telemetry(
             token=token,
             source_mode="cloud",
         )
+        cloud_result["project_url"] = project_url
+        cloud_result["connection_status"] = "connected" if cloud_result.get("available") else "unavailable"
+        cloud_result["security_rating"] = format_sonar_rating(
+            (cloud_result.get("measures") or {}).get("security_rating")
+        )
+        cloud_result["new_security_rating"] = format_sonar_rating(
+            (cloud_result.get("new_measures") or {}).get("new_security_rating")
+        )
+    elif probe_public_cloud:
+        checked_at = _utc_now_iso()
+        try:
+            pub = fetch_public_cloud_snapshot(
+                host_url=public_cloud_host,
+                project_key=public_cloud_key,
+                organization=public_cloud_org,
+                timeout=8,
+            )
+            classified = classify_sonar_issues(pub.get("issues_list") or [])
+            compact_issues = [
+                {
+                    "issue_id": item.get("issue_id"),
+                    "rule": item.get("rule"),
+                    "severity": item.get("severity"),
+                    "category": item.get("category"),
+                    "legacy_type": item.get("legacy_type"),
+                    "legacy_severity": item.get("legacy_severity"),
+                    "mqr_impacts": item.get("mqr_impacts") or [],
+                    "file_path": item.get("file_path"),
+                    "line": item.get("line"),
+                    "status": item.get("status"),
+                    "description": item.get("description"),
+                    "source_mode": "cloud",
+                }
+                for item in (pub.get("issues_list") or [])[:MAX_SONAR_ISSUES]
+            ]
+            cloud_result = {
+                "source_mode": "cloud",
+                "configured": True,
+                "available": True,
+                "connection_status": "connected",
+                "status": pub["status"],
+                "project_key": pub["project_key"],
+                "project_url": pub["project_url"],
+                "organization": pub["organization"],
+                "analyzed_at": pub.get("analyzed_at"),
+                "analyzed_commit": pub.get("analyzed_commit"),
+                "checked_at": checked_at,
+                "quality_gate": pub["quality_gate"],
+                "issues": {
+                    "total": pub.get("issues_total", len(compact_issues)),
+                    "items": compact_issues,
+                    **classified,
+                },
+                "measures": pub.get("measures") or {},
+                "new_measures": pub.get("new_measures") or {},
+                "security_rating": pub.get("security_rating"),
+                "new_security_rating": pub.get("new_security_rating"),
+                "recovery_hint": None,
+            }
+        except (SonarError, RuntimeError, ValueError) as exc:
+            cloud_result = {
+                "source_mode": "cloud",
+                "configured": False,
+                "available": False,
+                "connection_status": "unavailable",
+                "status": "unavailable",
+                "error": type(exc).__name__,
+                "project_key": public_cloud_key,
+                "project_url": project_url,
+                "analyzed_at": None,
+                "analyzed_commit": None,
+                "checked_at": checked_at,
+                "quality_gate": {"status": "unavailable", "source_mode": "cloud", "conditions": []},
+                "issues": {"total": 0, "items": [], "mqr_counts": {}, "legacy_counts": {}},
+                "measures": {},
+                "new_measures": {},
+                "security_rating": None,
+                "new_security_rating": None,
+                "note": (
+                    f"Unable to reach official SonarQube Cloud API right now ({type(exc).__name__}). "
+                    "Inspect official results via the project link; no Cloud PASS is assumed."
+                ),
+            }
     else:
         cloud_result = {
             "source_mode": "cloud",
             "configured": False,
             "available": False,
+            "connection_status": "not_connected",
             "status": "not_configured",
-            "project_key": project_key,
+            "project_key": public_cloud_key,
+            "project_url": project_url,
             "analyzed_at": None,
+            "analyzed_commit": None,
             "checked_at": _utc_now_iso(),
             "quality_gate": {"status": "not_configured", "source_mode": "cloud", "conditions": []},
             "issues": {"total": 0, "items": [], "mqr_counts": {}, "legacy_counts": {}},
             "measures": {},
             "new_measures": {},
             "note": (
-                "Official SonarQube Cloud is not configured yet (requires public GitHub repo, "
-                "SONAR_HOST_URL=https://sonarqube.us or https://sonarcloud.io, and SONAR_ORGANIZATION)."
+                "Local Cloud polling not configured in this offline call (no SONAR_ORGANIZATION "
+                "env or public Cloud probe requested). Official Cloud results may still exist at "
+                "the linked project overview."
             ),
         }
 
@@ -534,7 +643,11 @@ def _save_telemetry_atomic(workspace: Path, data: dict[str, Any]) -> None:
 
 def _resolve_git_revision(workspace: Path) -> str | None:
     resolved_ws = workspace.resolve()
-    if not resolved_ws.is_dir() or str(resolved_ws).startswith("-"):
+    if (
+        not resolved_ws.is_dir()
+        or not (resolved_ws / ".git").exists()
+        or str(resolved_ws).startswith("-")
+    ):
         return None
     try:
         proc = run_process(
@@ -561,6 +674,7 @@ def record_telemetry_observation(
     filesystem_checks: dict[str, Any] | None = None,
     regression_corpus: dict[str, Any] | None = None,
     sonar_probe: dict[str, Any] | None = None,
+    local_sonar_commit: str | None = None,
     host_resources: dict[str, Any] | None = None,
     workload_findings: list[dict[str, Any]] | None = None,
     scheduler_state: dict[str, Any] | None = None,
@@ -581,6 +695,8 @@ def record_telemetry_observation(
     ruff = ruff_summary or current.get("latest", {}).get("ruff") or {}
     sonar_loc = (sonar_probe or {}).get("sonar_local") or current.get("sonar_local")
     sonar_cld = (sonar_probe or {}).get("sonar_cloud") or current.get("sonar_cloud")
+    if isinstance(sonar_loc, dict) and local_sonar_commit:
+        sonar_loc = {**sonar_loc, "analyzed_commit": local_sonar_commit[:40]}
 
     # Preserve last verified local SonarQube snapshot as explicitly labeled historical
     # if a subsequent poll sees the container disconnected.

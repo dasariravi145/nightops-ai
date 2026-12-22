@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from agents.audit import sanitize_audit_value
 from agents.platform_compat import exclusive_file_lock
@@ -15,6 +17,8 @@ from agents.workflow_state import compute_integrity_sha256
 
 RECOVERY_TELEMETRY_SCHEMA_VERSION = 1
 MAX_RECOVERY_RUNS = 20
+MAX_RECOVERY_TELEMETRY_BYTES = 2 * 1024 * 1024
+_TELEMETRY_FILENAME = "recovery-telemetry.json"
 
 RECOVERY_LIFECYCLE_STATES = (
     "ready",
@@ -38,9 +42,41 @@ def _utc_now_iso() -> str:
     return datetime.now(UTC).isoformat()
 
 
+def _validate_workspace_root(workspace: Path) -> Path:
+    raw = str(workspace)
+    if not raw or "\x00" in raw or ".." in Path(raw).parts:
+        raise PermissionError("Unsafe recovery telemetry workspace path.")
+    if _is_link_or_reparse(workspace):
+        raise PermissionError("Symlinked or junction recovery telemetry workspace is not allowed.")
+    ws_real = Path(os.path.realpath(workspace))
+    if not ws_real.is_dir() or ws_real.parent == ws_real:
+        raise PermissionError("Recovery telemetry workspace must be a valid non-root directory.")
+    return ws_real
+
+
 def recovery_telemetry_path(workspace: Path) -> Path:
-    """Return canonical recovery telemetry file path inside workspace logs."""
-    return workspace.resolve() / "logs" / "recovery-telemetry.json"
+    """Return canonical, symlink-safe recovery telemetry file path inside workspace logs."""
+    ws_real = _validate_workspace_root(workspace)
+    logs_dir = ws_real / "logs"
+    if _is_link_or_reparse(logs_dir):
+        raise PermissionError("Symlinked logs directory is not allowed for recovery telemetry.")
+    logs_real = Path(os.path.realpath(logs_dir))
+    if (
+        os.path.commonpath([str(ws_real), str(logs_real)]) != str(ws_real)
+        or logs_real.parent != ws_real
+    ):
+        raise PermissionError("Recovery telemetry logs directory escaped workspace boundary.")
+    target = logs_real / _TELEMETRY_FILENAME
+    if _is_link_or_reparse(target):
+        raise PermissionError("Symlinked recovery telemetry file is not allowed.")
+    target_real = Path(os.path.realpath(target))
+    if (
+        os.path.commonpath([str(ws_real), str(target_real)]) != str(ws_real)
+        or target_real.parent != logs_real
+        or target_real.name != _TELEMETRY_FILENAME
+    ):
+        raise PermissionError("Recovery telemetry target escaped logs boundary.")
+    return target_real
 
 
 def empty_recovery_telemetry(
@@ -60,15 +96,64 @@ def empty_recovery_telemetry(
     }
 
 
+def _read_regular_bytes_bounded(path: Path) -> bytes:
+    if _is_link_or_reparse(path):
+        raise PermissionError("Symlinked recovery telemetry file is not allowed.")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise PermissionError("Recovery telemetry must be a regular file.")
+        if st.st_nlink != 1:
+            raise PermissionError("Hardlinked recovery telemetry is not allowed.")
+        if st.st_size > MAX_RECOVERY_TELEMETRY_BYTES:
+            raise ValueError("Recovery telemetry file exceeds maximum size.")
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > MAX_RECOVERY_TELEMETRY_BYTES:
+                raise ValueError("Recovery telemetry file exceeds maximum size.")
+            chunks.append(chunk)
+        return b"".join(chunks)
+    finally:
+        os.close(fd)
+
+
 def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    body = json.dumps(payload, indent=2, sort_keys=True)
-    with tmp.open("w", encoding="utf-8") as handle:
-        handle.write(body)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(tmp, path)
+    if _is_link_or_reparse(path.parent):
+        raise PermissionError("Symlinked recovery telemetry parent directory is not allowed.")
+    path.parent.mkdir(mode=0o700, parents=False, exist_ok=True)
+    if _is_link_or_reparse(path):
+        raise PermissionError("Refusing to replace symlinked recovery telemetry file.")
+    body = json.dumps(payload, indent=2, sort_keys=True).encode("utf-8")
+    tmp = path.parent / f".{path.stem}.{uuid4().hex}.tmp"
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(tmp, flags, 0o600)
+    try:
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, 0o600)
+        view = memoryview(body)
+        written = 0
+        while written < len(view):
+            written += os.write(fd, view[written:])
+        os.fsync(fd)
+    except Exception:
+        os.close(fd)
+        tmp.unlink(missing_ok=True)
+        raise
+    os.close(fd)
+    try:
+        if _is_link_or_reparse(path):
+            raise PermissionError("Refusing to replace symlinked recovery telemetry file.")
+        os.replace(tmp, path)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def _validate_run_record(run: Any) -> dict[str, Any] | None:
@@ -99,7 +184,14 @@ def _validate_run_record(run: Any) -> dict[str, Any] | None:
 
 def load_recovery_telemetry(workspace: Path) -> dict[str, Any]:
     """Load and verify bounded recovery telemetry; fail closed on tampering or corruption."""
-    target = recovery_telemetry_path(workspace)
+    try:
+        target = recovery_telemetry_path(workspace)
+    except PermissionError:
+        return empty_recovery_telemetry(
+            exists=True,
+            corrupt=True,
+            error="SymlinkedRecoveryTelemetry",
+        )
     if _is_link_or_reparse(target):
         return empty_recovery_telemetry(
             exists=True,
@@ -110,8 +202,9 @@ def load_recovery_telemetry(workspace: Path) -> dict[str, Any]:
         return empty_recovery_telemetry(exists=False, corrupt=False)
 
     try:
-        raw = json.loads(target.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        raw_bytes = _read_regular_bytes_bounded(target)
+        raw = json.loads(raw_bytes.decode("utf-8"))
+    except (OSError, PermissionError, ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         return empty_recovery_telemetry(exists=True, corrupt=True, error=type(exc).__name__)
 
     if not isinstance(raw, dict) or raw.get("schema_version") != RECOVERY_TELEMETRY_SCHEMA_VERSION:

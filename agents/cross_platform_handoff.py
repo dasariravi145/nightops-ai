@@ -7,6 +7,8 @@ import hashlib
 import hmac
 import json
 import os
+import re
+import stat
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -26,6 +28,13 @@ from integrations.tirion_worker import IsolatedTirionWorker, TirionTaskRequest
 HANDOFF_SCHEMA_VERSION = 1
 MAX_HANDOFF_MODEL_REQUESTS = 6
 HANDOFF_HMAC_ENV = "NIGHTSHIFT_HANDOFF_HMAC_KEY"
+MAX_ENVELOPE_BYTES = 1024 * 1024
+MAX_HMAC_KEY_BYTES = 4096
+TRUSTED_HANDOFF_SUBDIR = "logs"
+_SAFE_FILENAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_DRIVE_PREFIX_RE = re.compile(r"^[A-Za-z]:")
+_ENVELOPE_SUFFIXES = frozenset({".json"})
+_KEY_SUFFIXES = frozenset({".key"})
 
 
 def _utc_now_iso() -> str:
@@ -36,10 +45,212 @@ def _sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _has_unsafe_raw_tokens(raw: str) -> bool:
+    if not raw or "\x00" in raw:
+        return True
+    return raw.startswith(("\\\\", "//"))
+
+
+def _validate_safe_filename(name: str, *, allowed_suffixes: frozenset[str]) -> str:
+    """Allow only strict flat basenames with approved extensions (no separators or traversal)."""
+    if not isinstance(name, str) or _has_unsafe_raw_tokens(name):
+        raise PermissionError("Unsafe handoff filename.")
+    if "/" in name or "\\" in name or ":" in name or ".." in name:
+        raise PermissionError("Handoff filename must not contain path separators or traversal.")
+    if not _SAFE_FILENAME_RE.fullmatch(name):
+        raise PermissionError("Handoff filename violates allowlist pattern.")
+    suffix = Path(name).suffix.lower()
+    if suffix not in allowed_suffixes:
+        raise PermissionError(f"Unsupported handoff file suffix: {suffix or '(none)'}")
+    return name
+
+
+def _reject_link_chain(path: Path, *, stop_at: Path | None = None) -> None:
+    """Reject symlinks, junctions, and Windows reparse points on path and ancestors."""
+    stop_real = Path(os.path.realpath(stop_at)) if stop_at is not None else None
+    for candidate in (path, *path.parents):
+        if _is_link_or_reparse(candidate):
+            raise PermissionError("Symlinks, junctions, and reparse points are not permitted.")
+        if stop_real is not None and candidate == stop_real:
+            break
+
+
+def _is_canonical_child(base_real: Path, target_real: Path) -> bool:
+    """Verify target_real is strictly inside base_real without sibling-prefix bypass."""
+    base_str = str(base_real)
+    target_str = str(target_real)
+    try:
+        common = os.path.commonpath([base_str, target_str])
+    except ValueError:
+        return False
+    return (
+        common == base_str
+        and target_real != base_real
+        and target_real.is_relative_to(base_real)
+        and target_real.parent == base_real
+    )
+
+
+def _validate_handoff_workspace(workspace: Path) -> Path:
+    """Validate workspace root as an existing non-symlink directory (never filesystem root)."""
+    raw = str(workspace)
+    if _has_unsafe_raw_tokens(raw) or ".." in Path(raw).parts:
+        raise PermissionError("Unsafe handoff workspace path.")
+    if _is_link_or_reparse(workspace):
+        raise PermissionError("Symlinked or junction handoff workspace is not allowed.")
+    ws_real = Path(os.path.realpath(workspace))
+    if not ws_real.is_dir() or _is_link_or_reparse(ws_real):
+        raise ValueError("Handoff workspace must be an existing non-symlink directory.")
+    if ws_real.parent == ws_real:
+        raise PermissionError("Filesystem root is not a valid handoff workspace.")
+    return ws_real
+
+
+def _trusted_handoff_dir(workspace: Path, *, create: bool = False) -> Path:
+    """Derive and verify the trusted <workspace>/logs handoff directory."""
+    ws_real = _validate_handoff_workspace(workspace)
+    logs_dir = ws_real / TRUSTED_HANDOFF_SUBDIR
+    if logs_dir.exists() or _is_link_or_reparse(logs_dir):
+        _reject_link_chain(logs_dir, stop_at=ws_real)
+        if not logs_dir.is_dir():
+            raise PermissionError("Trusted handoff directory must be a regular directory.")
+    elif create:
+        logs_dir.mkdir(mode=0o700, parents=False, exist_ok=True)
+    logs_real = Path(os.path.realpath(logs_dir))
+    if not _is_canonical_child(ws_real, logs_real):
+        raise PermissionError("Trusted handoff directory escaped workspace boundary.")
+    return logs_real
+
+
+def _resolve_trusted_file(
+    path: Path,
+    *,
+    allowed_suffixes: frozenset[str],
+    trusted_dir: Path | None = None,
+    must_exist: bool = False,
+) -> Path:
+    """Resolve and strictly contain a handoff file inside an explicit trusted directory."""
+    raw = str(path)
+    if _has_unsafe_raw_tokens(raw) or ".." in Path(raw).parts:
+        raise PermissionError("Unsafe handoff file path.")
+    if not path.is_absolute() and _DRIVE_PREFIX_RE.match(raw):
+        raise PermissionError("Drive-relative handoff paths are not allowed.")
+
+    safe_name = _validate_safe_filename(path.name, allowed_suffixes=allowed_suffixes)
+    if trusted_dir is None:
+        raise PermissionError("Explicit trusted_dir is required for handoff file operations.")
+
+    if _is_link_or_reparse(trusted_dir):
+        raise PermissionError("Symlinked trusted handoff directory is not permitted.")
+    base_real = Path(os.path.realpath(trusted_dir))
+    if not base_real.is_dir() or base_real.parent == base_real:
+        raise PermissionError("Invalid trusted handoff directory.")
+
+    # When caller provides a path, ensure it names the exact flat child inside trusted_dir.
+    supplied_parent = Path(raw).parent
+    if str(supplied_parent) not in {".", ""}:
+        if _is_link_or_reparse(supplied_parent):
+            raise PermissionError("Symlinked handoff parent directory is not permitted.")
+        parent_real = Path(os.path.realpath(supplied_parent))
+        if parent_real != base_real:
+            raise PermissionError("Handoff file path escapes trusted directory.")
+
+    candidate = base_real / safe_name
+    if _is_link_or_reparse(candidate):
+        raise PermissionError("Symlinked or junction handoff file is not permitted.")
+    resolved = Path(os.path.realpath(candidate))
+    if not _is_canonical_child(base_real, resolved):
+        raise PermissionError("Canonical handoff path escaped trusted directory.")
+    if must_exist and not resolved.is_file():
+        raise FileNotFoundError(f"Handoff file missing: {safe_name}")
+    return resolved
+
+
+def _resolve_cli_filename(raw_arg: str, *, trusted_dir: Path, allowed_suffixes: frozenset[str]) -> Path:
+    """Restrict CLI arguments to flat filenames or paths strictly contained in trusted_dir."""
+    if _has_unsafe_raw_tokens(raw_arg) or ".." in Path(raw_arg).parts:
+        raise PermissionError("Unsafe CLI handoff path argument.")
+    p = Path(raw_arg)
+    if not p.is_absolute() and len(p.parts) == 1 and not _DRIVE_PREFIX_RE.match(raw_arg):
+        safe_name = _validate_safe_filename(p.name, allowed_suffixes=allowed_suffixes)
+        return _resolve_trusted_file(
+            trusted_dir / safe_name,
+            allowed_suffixes=allowed_suffixes,
+            trusted_dir=trusted_dir,
+        )
+    return _resolve_trusted_file(
+        p,
+        allowed_suffixes=allowed_suffixes,
+        trusted_dir=trusted_dir,
+    )
+
+
+def _read_regular_bytes_bounded(target: Path, *, max_bytes: int, label: str) -> bytes:
+    """Open regular non-symlink, single-link file with O_NOFOLLOW and bounded read."""
+    if _is_link_or_reparse(target):
+        raise FileNotFoundError(f"{label} missing or symlinked: {target.name}")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(target, flags)
+    except OSError as exc:
+        raise FileNotFoundError(f"{label} missing or inaccessible: {target.name}") from exc
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise PermissionError(f"{label} must be a regular file.")
+        if st.st_nlink != 1:
+            raise PermissionError(f"Hardlinked {label} is not allowed.")
+        if st.st_size > max_bytes:
+            raise ValueError(f"{label} exceeds maximum permitted size ({max_bytes} bytes).")
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise ValueError(f"{label} exceeds maximum permitted size ({max_bytes} bytes).")
+            chunks.append(chunk)
+        return b"".join(chunks)
+    finally:
+        os.close(fd)
+
+
+def _resolve_api_file_and_dir(
+    path: Path,
+    *,
+    allowed_suffixes: frozenset[str],
+    trusted_dir: Path | None,
+    workspace_hint: Path | None = None,
+    must_exist: bool = False,
+) -> tuple[Path, Path]:
+    """Select an explicit trusted directory for Python API callers and verify containment."""
+    if trusted_dir is not None:
+        base = trusted_dir
+    elif workspace_hint is not None:
+        base = _trusted_handoff_dir(workspace_hint, create=not must_exist)
+    else:
+        raw = str(path)
+        if _has_unsafe_raw_tokens(raw) or ".." in Path(raw).parts:
+            raise PermissionError("Unsafe handoff file path.")
+        if _is_link_or_reparse(path.parent):
+            raise PermissionError("Symlinked handoff parent directory is not permitted.")
+        base = Path(os.path.realpath(path.parent))
+    resolved = _resolve_trusted_file(
+        path,
+        allowed_suffixes=allowed_suffixes,
+        trusted_dir=base,
+        must_exist=must_exist,
+    )
+    return resolved, Path(os.path.realpath(base))
+
+
 def _resolve_hmac_secret(
     *,
     hmac_key: bytes | str | None = None,
     auth_key_file: Path | None = None,
+    trusted_dir: Path | None = None,
 ) -> bytes | None:
     if hmac_key is not None:
         raw = hmac_key.encode("utf-8") if isinstance(hmac_key, str) else bytes(hmac_key)
@@ -47,9 +258,25 @@ def _resolve_hmac_secret(
             raise ValueError("Handoff HMAC key cannot be empty.")
         return raw
     if auth_key_file is not None:
-        if _is_link_or_reparse(auth_key_file) or not auth_key_file.is_file():
-            raise FileNotFoundError("Handoff HMAC key file missing or symlinked.")
-        raw = auth_key_file.read_bytes().strip()
+        if trusted_dir is None:
+            resolved_key, _ = _resolve_api_file_and_dir(
+                auth_key_file,
+                allowed_suffixes=_KEY_SUFFIXES,
+                trusted_dir=None,
+                must_exist=True,
+            )
+        else:
+            resolved_key = _resolve_trusted_file(
+                auth_key_file,
+                allowed_suffixes=_KEY_SUFFIXES,
+                trusted_dir=trusted_dir,
+                must_exist=True,
+            )
+        raw = _read_regular_bytes_bounded(
+            resolved_key,
+            max_bytes=MAX_HMAC_KEY_BYTES,
+            label="Handoff HMAC key file",
+        ).strip()
         if not raw:
             raise ValueError("Handoff HMAC key file is empty.")
         return raw
@@ -84,11 +311,77 @@ def _seal_envelope(payload: dict[str, Any], secret: bytes | None) -> dict[str, A
     return sealed
 
 
-def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
-    os.replace(tmp, path)
+def _atomic_write_json(
+    path: Path,
+    payload: dict[str, Any],
+    *,
+    trusted_dir: Path | None = None,
+    overwrite: bool = True,
+) -> None:
+    """Atomically write JSON with O_EXCL|O_NOFOLLOW temp creation, 0600 perms, and fsync."""
+    if trusted_dir is None:
+        target, base_real = _resolve_api_file_and_dir(
+            path,
+            allowed_suffixes=_ENVELOPE_SUFFIXES,
+            trusted_dir=None,
+            must_exist=False,
+        )
+    else:
+        target = _resolve_trusted_file(
+            path,
+            allowed_suffixes=_ENVELOPE_SUFFIXES,
+            trusted_dir=trusted_dir,
+            must_exist=False,
+        )
+        base_real = Path(os.path.realpath(trusted_dir))
+
+    if not overwrite and (target.exists() or _is_link_or_reparse(target)):
+        raise PermissionError(f"Refusing replay/overwrite of existing handoff file: {target.name}")
+    if _is_link_or_reparse(target):
+        raise PermissionError(f"Refusing write through symlinked handoff file: {target.name}")
+
+    encoded = json.dumps(payload, indent=2, sort_keys=True).encode("utf-8")
+    if len(encoded) > MAX_ENVELOPE_BYTES:
+        raise ValueError("Handoff payload exceeds maximum permitted size.")
+
+    tmp_name = f".{target.stem}.{uuid4().hex}.tmp"
+    tmp_path = base_real / tmp_name
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(tmp_path, flags, 0o600)
+    try:
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, 0o600)
+        view = memoryview(encoded)
+        written = 0
+        while written < len(view):
+            written += os.write(fd, view[written:])
+        os.fsync(fd)
+    except Exception:
+        os.close(fd)
+        tmp_path.unlink(missing_ok=True)
+        raise
+    os.close(fd)
+
+    try:
+        if not overwrite and (target.exists() or _is_link_or_reparse(target)):
+            raise PermissionError(f"Refusing replay/overwrite of existing handoff file: {target.name}")
+        if _is_link_or_reparse(target):
+            raise PermissionError(f"Refusing replace on symlinked handoff file: {target.name}")
+        if overwrite:
+            os.replace(tmp_path, target)
+        elif hasattr(os, "link"):
+            try:
+                os.link(tmp_path, target)
+            except FileExistsError as exc:
+                raise PermissionError(
+                    f"Refusing replay/overwrite of existing handoff file: {target.name}"
+                ) from exc
+            tmp_path.unlink(missing_ok=True)
+        else:
+            os.replace(tmp_path, target)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
 
 
 def _read_verified_envelope(
@@ -97,10 +390,32 @@ def _read_verified_envelope(
     expected_kind: str,
     secret: bytes | None = None,
     require_hmac: bool = False,
+    trusted_dir: Path | None = None,
 ) -> dict[str, Any]:
-    if _is_link_or_reparse(path) or not path.is_file():
-        raise FileNotFoundError(f"Handoff file missing or symlinked: {path.name}")
-    raw = json.loads(path.read_text(encoding="utf-8"))
+    if trusted_dir is None:
+        target, _ = _resolve_api_file_and_dir(
+            path,
+            allowed_suffixes=_ENVELOPE_SUFFIXES,
+            trusted_dir=None,
+            must_exist=True,
+        )
+    else:
+        target = _resolve_trusted_file(
+            path,
+            allowed_suffixes=_ENVELOPE_SUFFIXES,
+            trusted_dir=trusted_dir,
+            must_exist=True,
+        )
+
+    raw_bytes = _read_regular_bytes_bounded(
+        target,
+        max_bytes=MAX_ENVELOPE_BYTES,
+        label="Handoff file",
+    )
+    try:
+        raw = json.loads(raw_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Malformed handoff JSON for {expected_kind}.") from exc
     if not isinstance(raw, dict):
         raise TypeError("Handoff payload must be a JSON object.")
     if raw.get("schema_version") != HANDOFF_SCHEMA_VERSION or raw.get("kind") != expected_kind:
@@ -140,9 +455,15 @@ def prepare_cross_platform_tirion_handoff(
     hmac_key: bytes | str | None = None,
     auth_key_file: Path | None = None,
     require_hmac: bool = False,
+    trusted_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Build integrity-bound, credential-free handoff envelope and reserve 1 Tirion slot."""
-    ws = workspace.resolve()
+    ws = _validate_handoff_workspace(workspace)
+    handoff_dir = (
+        Path(os.path.realpath(trusted_dir))
+        if trusted_dir is not None
+        else _trusted_handoff_dir(ws, create=True)
+    )
     if (
         type(max_model_requests) is not int
         or not 1 <= max_model_requests <= MAX_HANDOFF_MODEL_REQUESTS
@@ -158,6 +479,12 @@ def prepare_cross_platform_tirion_handoff(
     if not workflow_run_id.strip() or not finding_id.strip():
         raise ValueError("workflow_run_id and finding_id are required for handoff correlation.")
 
+    req_target = _resolve_trusted_file(
+        request_path,
+        allowed_suffixes=_ENVELOPE_SUFFIXES,
+        trusted_dir=handoff_dir,
+        must_exist=False,
+    )
     baseline_bytes = snapshot_approved_files(ws, allowed_files)
     baseline_hashes = {
         rel: hashlib.sha256(raw).hexdigest()
@@ -193,7 +520,7 @@ def prepare_cross_platform_tirion_handoff(
         "credentials_included": False,
     }
     envelope = _seal_envelope(envelope, secret)
-    _atomic_write_json(request_path, envelope)
+    _atomic_write_json(req_target, envelope, trusted_dir=handoff_dir, overwrite=True)
     return envelope
 
 
@@ -209,24 +536,48 @@ def execute_windows_tirion_handoff(
     require_hmac: bool = False,
     tirion_home: Path | str | None = None,
     require_isolated_tirion_home: bool = True,
+    trusted_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Execute one bounded Tirion task on Windows native host from a verified handoff."""
     if require_windows and os.name != "nt":
         raise PermissionError("Cross-platform Tirion handoff execution is restricted to Windows host.")
-    if result_path.exists():
-        raise PermissionError(f"Refusing replay/overwrite of existing handoff result: {result_path.name}")
 
-    secret = _resolve_hmac_secret(hmac_key=hmac_key, auth_key_file=auth_key_file)
-    req_doc = _read_verified_envelope(
+    ws = _validate_handoff_workspace(workspace)
+    handoff_dir = (
+        Path(os.path.realpath(trusted_dir))
+        if trusted_dir is not None
+        else _trusted_handoff_dir(ws, create=True)
+    )
+    req_target = _resolve_trusted_file(
         request_path,
+        allowed_suffixes=_ENVELOPE_SUFFIXES,
+        trusted_dir=handoff_dir,
+        must_exist=True,
+    )
+    res_target = _resolve_trusted_file(
+        result_path,
+        allowed_suffixes=_ENVELOPE_SUFFIXES,
+        trusted_dir=handoff_dir,
+        must_exist=False,
+    )
+    if res_target.exists() or _is_link_or_reparse(res_target):
+        raise PermissionError(f"Refusing replay/overwrite of existing handoff result: {res_target.name}")
+
+    secret = _resolve_hmac_secret(
+        hmac_key=hmac_key,
+        auth_key_file=auth_key_file,
+        trusted_dir=handoff_dir if trusted_dir is not None else None,
+    )
+    req_doc = _read_verified_envelope(
+        req_target,
         expected_kind="tirion_handoff_request",
         secret=secret,
         require_hmac=require_hmac,
+        trusted_dir=handoff_dir,
     )
     if req_doc.get("credentials_included") is not False:
         raise ValueError("Handoff request must never carry credentials.")
 
-    ws = workspace.resolve()
     bound_home = resolve_isolated_tirion_home(
         tirion_home,
         require=require_isolated_tirion_home,
@@ -302,7 +653,7 @@ def execute_windows_tirion_handoff(
         "executed_platform": os.name,
     }
     res_envelope = _seal_envelope(res_envelope, secret)
-    _atomic_write_json(result_path, res_envelope)
+    _atomic_write_json(res_target, res_envelope, trusted_dir=handoff_dir, overwrite=False)
     return res_envelope
 
 
@@ -318,22 +669,42 @@ def finalize_cross_platform_tirion_handoff(
     hmac_key: bytes | str | None = None,
     auth_key_file: Path | None = None,
     require_hmac: bool = False,
+    trusted_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Validate Windows handoff result, settle Ubuntu ledger, and stage verified proposal."""
-    ws = workspace.resolve()
-    audit_ws = (audit_workspace or ws).resolve()
+    ws = _validate_handoff_workspace(workspace)
+    audit_ws = _validate_handoff_workspace(audit_workspace) if audit_workspace is not None else ws
+    handoff_dir = (
+        Path(os.path.realpath(trusted_dir))
+        if trusted_dir is not None
+        else _trusted_handoff_dir(ws, create=False)
+    )
+    req_target = _resolve_trusted_file(
+        request_path,
+        allowed_suffixes=_ENVELOPE_SUFFIXES,
+        trusted_dir=handoff_dir,
+        must_exist=True,
+    )
+    res_target = _resolve_trusted_file(
+        result_path,
+        allowed_suffixes=_ENVELOPE_SUFFIXES,
+        trusted_dir=handoff_dir,
+        must_exist=True,
+    )
     secret = _resolve_hmac_secret(hmac_key=hmac_key, auth_key_file=auth_key_file)
     req_doc = _read_verified_envelope(
-        request_path,
+        req_target,
         expected_kind="tirion_handoff_request",
         secret=secret,
         require_hmac=require_hmac,
+        trusted_dir=handoff_dir,
     )
     res_doc = _read_verified_envelope(
-        result_path,
+        res_target,
         expected_kind="tirion_handoff_result",
         secret=secret,
         require_hmac=require_hmac,
+        trusted_dir=handoff_dir,
     )
 
     for bind_key in ("handoff_id", "replay_nonce", "repo_id", "task_id", "finding_id", "workflow_run_id"):
@@ -426,23 +797,45 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Execute verified Windows Tirion handoff.")
     sub = parser.add_subparsers(dest="cmd", required=True)
     ex = sub.add_parser("execute")
-    ex.add_argument("--request", type=Path, required=True)
-    ex.add_argument("--workspace", type=Path, required=True)
-    ex.add_argument("--result", type=Path, required=True)
-    ex.add_argument("--auth-key-file", type=Path, default=None)
+    ex.add_argument("--request", type=str, required=True)
+    ex.add_argument("--workspace", type=str, required=True)
+    ex.add_argument("--result", type=str, required=True)
+    ex.add_argument("--auth-key-file", type=str, default=None)
     ex.add_argument("--require-hmac", action="store_true")
-    ex.add_argument("--tirion-home", type=Path, default=None)
+    ex.add_argument("--tirion-home", type=str, default=None)
     args = parser.parse_args(argv)
 
     if args.cmd == "execute":
+        ws = _validate_handoff_workspace(Path(args.workspace))
+        handoff_dir = _trusted_handoff_dir(ws, create=True)
+        req_path = _resolve_cli_filename(
+            args.request,
+            trusted_dir=handoff_dir,
+            allowed_suffixes=_ENVELOPE_SUFFIXES,
+        )
+        res_path = _resolve_cli_filename(
+            args.result,
+            trusted_dir=handoff_dir,
+            allowed_suffixes=_ENVELOPE_SUFFIXES,
+        )
+        key_path = (
+            _resolve_cli_filename(
+                args.auth_key_file,
+                trusted_dir=handoff_dir,
+                allowed_suffixes=_KEY_SUFFIXES,
+            )
+            if args.auth_key_file is not None
+            else None
+        )
         res = execute_windows_tirion_handoff(
-            request_path=args.request,
-            workspace=args.workspace,
-            result_path=args.result,
-            auth_key_file=args.auth_key_file,
+            request_path=req_path,
+            workspace=ws,
+            result_path=res_path,
+            auth_key_file=key_path,
             require_hmac=bool(args.require_hmac),
             tirion_home=args.tirion_home,
             require_isolated_tirion_home=True,
+            trusted_dir=handoff_dir,
         )
         safe_out = {
             k: v

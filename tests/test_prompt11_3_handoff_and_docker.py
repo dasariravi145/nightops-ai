@@ -365,7 +365,8 @@ def test_cross_platform_handoff_cli_env_hmac_and_mismatch_guards(
 
     ws = devops_demo.create_container_devops_fixture(tmp_path / "demo-cli", init_git=False)
     valid_home = _make_fake_isolated_tirion_home(tmp_path)
-    key_file = tmp_path / "handoff.key"
+    key_file = ws / "logs" / "handoff.key"
+    key_file.parent.mkdir(parents=True, exist_ok=True)
     key_file.write_text("cli-secret-key-material\n", encoding="utf-8")
 
     # Reject empty / invalid auth_key_file and support NIGHTSHIFT_HANDOFF_HMAC_KEY env

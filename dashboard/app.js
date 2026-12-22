@@ -12,12 +12,12 @@ const VIEWS = {
 };
 
 const STATE_TONE = {
-  not_started: "neutral", not_configured: "neutral", unavailable: "neutral", skipped: "neutral", skipped_offline: "neutral", skipped_live_tirion: "neutral", idle: "neutral", ready: "neutral",
-  running: "accent", queued: "accent", info: "accent", checkpoint_saved: "accent", restarting: "accent", resuming: "accent", in_progress: "accent",
-  passed: "success", ok: "success", completed: "success", applied: "success", verified: "success", completed_investigation: "success", review_passed: "success", verified_offline_omega_sdk: "success",
+  not_started: "neutral", not_configured: "neutral", not_connected: "neutral", unavailable: "neutral", skipped: "neutral", skipped_offline: "neutral", skipped_live_tirion: "neutral", idle: "neutral", ready: "neutral", pending: "neutral", unknown_commit: "neutral",
+  running: "accent", queued: "accent", info: "accent", checkpoint_saved: "accent", restarting: "accent", resuming: "accent", in_progress: "accent", current: "accent",
+  passed: "success", ok: "success", completed: "success", applied: "success", verified: "success", connected: "success", verified_current: "success", completed_investigation: "success", review_passed: "success", verified_offline_omega_sdk: "success",
   waiting: "warning", recovery_required: "warning", degraded_deterministic: "warning", verification_pending: "warning", pending_ubuntu_integration: "warning",
-  awaiting_human_approval: "warning", awaiting_approval: "warning", rolled_back: "warning", warning: "warning", stale: "warning", interrupted: "warning",
-  failed: "critical", cancelled: "critical", error: "critical", blocked: "critical", verification_failed: "critical", failed_verification: "critical", corrupt_recovery_telemetry: "critical", critical: "critical",
+  awaiting_human_approval: "warning", awaiting_approval: "warning", rolled_back: "warning", warning: "warning", stale: "warning", stale_revision: "warning", interrupted: "warning",
+  failed: "critical", cancelled: "critical", error: "critical", blocked: "critical", disconnected: "critical", verification_failed: "critical", failed_verification: "critical", corrupt_recovery_telemetry: "critical", critical: "critical",
 };
 
 const HUMAN_LABELS = {
@@ -26,17 +26,24 @@ const HUMAN_LABELS = {
   degraded_deterministic: "Deterministic Only (AI Cap)",
   authorized_live: "Authorized Live Mode",
   not_initialized: "Not Initialized",
+  not_configured: "Not Configured",
+  not_connected: "Not Connected",
   awaiting_human_approval: "Waiting Review",
   awaiting_approval: "Waiting Review",
   completed_investigation: "Investigation Done",
   review_passed: "Security Gate Passed",
   skipped_live_tirion: "Skipped (Offline Mode)",
   skipped_offline: "Skipped (Offline Mode)",
+  ready: "Ready",
+  pending: "Pending",
   checkpoint_saved: "Checkpoint Saved",
   interrupted: "Interrupted",
   restarting: "Restarting",
   resuming: "Resuming",
   verified: "Verified",
+  verified_current: "Current",
+  stale_revision: "Stale Revision",
+  unknown_commit: "Commit Unknown",
   in_progress: "In Progress",
   failed_verification: "Verification Failed",
   corrupt_recovery_telemetry: "Corrupt Recovery Telemetry",
@@ -47,6 +54,83 @@ const HUMAN_LABELS = {
   unexpected_interruption: "Interrupted (Recovered State)",
   execution_window_elapsed: "Completed Bounded Window",
 };
+
+const CHART_METRICS = {
+  coverage_percent: {
+    label: "Python Statement Coverage",
+    tab: "Coverage %",
+    unit: "%",
+    formatValue: (v) => `${Number(v).toFixed(2)}%`,
+    formatTick: (v) => `${Math.round(v * 10) / 10}%`,
+    isPercent: true,
+  },
+  tests_passed: {
+    label: "Tests Passed (Count)",
+    tab: "Tests Passed",
+    unit: "tests",
+    formatValue: (v) => `${Math.round(Number(v))} passed`,
+    formatTick: (v) => `${Math.round(v)}`,
+    isPercent: false,
+  },
+  ruff_findings: {
+    label: "Ruff Findings (Count)",
+    tab: "Ruff Findings",
+    unit: "findings",
+    formatValue: (v) => `${Math.round(Number(v))} findings`,
+    formatTick: (v) => `${Math.round(v)}`,
+    isPercent: false,
+  },
+};
+
+const METRIC_LABELS = {
+  new_coverage: "New-Code Coverage",
+  coverage: "Overall Coverage",
+  new_duplicated_lines_density: "New-Code Duplication",
+  duplicated_lines_density: "Overall Duplication",
+  new_violations: "New Violations",
+  new_security_rating: "New Security Rating",
+  new_reliability_rating: "New Reliability Rating",
+  new_maintainability_rating: "New Maintainability Rating",
+  new_security_hotspots_reviewed: "New Hotspots Reviewed",
+};
+
+function formatSonarRating(raw) {
+  if (raw === null || raw === undefined || raw === "") return "Unavailable";
+  const txt = String(raw).trim().toUpperCase();
+  if (["A", "B", "C", "D", "E"].includes(txt)) return txt;
+  const n = Math.round(Number(txt));
+  return ({ 1: "A", 2: "B", 3: "C", 4: "D", 5: "E" })[n] || txt;
+}
+
+function formatMetricConditionValue(metric, raw) {
+  if (raw === null || raw === undefined || raw === "") return "—";
+  const m = String(metric || "");
+  if (m.includes("rating")) return formatSonarRating(raw);
+  if (m.includes("coverage") || m.includes("density") || m.includes("reviewed")) return `${Number(raw)}%`;
+  return String(raw);
+}
+
+function formatMetricThreshold(metric, comparator, threshold) {
+  if (threshold === null || threshold === undefined || threshold === "") return "";
+  const cmpMap = { LT: ">=", GT: "<=" };
+  const cmp = cmpMap[String(comparator || "").toUpperCase()] || String(comparator || "");
+  const formatted = formatMetricConditionValue(metric, threshold);
+  return `${cmp} ${formatted}`.trim();
+}
+
+function safeExternalCloudUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== "string") return null;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "https:") return null;
+    if (!["sonarqube.us", "sonarcloud.io", "api.sonarqube.us", "api.sonarcloud.io"].includes(parsed.hostname.toLowerCase())) {
+      return null;
+    }
+    return parsed.toString();
+  } catch (_e) {
+    return null;
+  }
+}
 
 const humanLabel = (raw) => HUMAN_LABELS[String(raw || "").toLowerCase()] || String(raw ?? "unavailable").replaceAll("_", " ");
 
@@ -81,6 +165,8 @@ const state = {
   expandedLogKeys: new Set(), sonarEnvTab: "local", sonarIssueSearch: "", sonarSeverityFilter: "all",
   snapshot: null, selectedSessionReport: null, selectedReportSessionKey: "all",
   activityPayload: null, autoRefresh: true, pollTimer: null, inFlight: null, reportInFlight: null, activityInFlight: null,
+  requestGen: 0, activityRequestGen: 0, reportRequestGen: 0,
+  lastSyncedAt: null, lastSyncFailed: false, lastSyncError: "", sessionCatalogSignature: "",
   lastPollIntervalMs: 15000, pollFailures: 0,
   previewQuery: new URLSearchParams(window.location.search).get("preview") === "demo" ? "?preview=demo" : "",
 };
@@ -252,14 +338,48 @@ function populateSessionSelector(snap) {
   const sel = document.getElementById("session-select");
   if (!sel) return;
   const cur = state.selectedSessionKey, catalog = snap.sessions_catalog || [];
-  clearNode(sel);
-  sel.append(el("option", { value: "all", text: `All recorded (${catalog.length || 1})` }));
-  for (const s of catalog.slice().reverse()) {
-    const sidHint = s.session_id ? ` · ${s.session_id}` : "";
-    sel.append(el("option", { value: s.session_key, title: s.session_id || s.session_key, text: `${s.session_key} · ${formatShortTime(s.started_at)} (${s.interrupted ? "interrupted" : s.mode})${sidHint}` }));
+  const sig = catalog.map((s) => `${s.session_key}:${s.session_id || ""}:${s.interrupted ? 1 : 0}:${s.mode || ""}`).join("|");
+  if (sig !== state.sessionCatalogSignature || sel.options.length === 0) {
+    state.sessionCatalogSignature = sig;
+    clearNode(sel);
+    sel.append(el("option", { value: "all", text: `All recorded (${catalog.length || 1})` }));
+    for (const s of catalog.slice().reverse()) {
+      const sidHint = s.session_id ? ` · ${s.session_id}` : "";
+      sel.append(el("option", { value: s.session_key, title: s.session_id || s.session_key, text: `${s.session_key} · ${formatShortTime(s.started_at)} (${s.interrupted ? "interrupted" : s.mode})${sidHint}` }));
+    }
   }
   sel.value = Array.from(sel.options).some((o) => o.value === cur) ? cur : "all";
   state.selectedSessionKey = sel.value;
+}
+
+function dedupeEvents(events) {
+  const seen = new Set();
+  const out = [];
+  for (const ev of Array.isArray(events) ? events : []) {
+    if (!ev || typeof ev !== "object") continue;
+    const key = `${ev.timestamp || ""}|${ev.task_id || ""}|${ev.event || ""}|${ev.agent || ""}|${ev.outcome || ""}|${ev.details || ""}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(ev);
+  }
+  return out;
+}
+
+function updateSyncStamp() {
+  const elStamp = document.getElementById("last-synced");
+  if (!elStamp) return;
+  elStamp.classList.remove("is-stale", "is-error");
+  if (state.lastSyncFailed) {
+    elStamp.classList.add(state.pollFailures > 1 ? "is-error" : "is-stale");
+    const lastTxt = state.lastSyncedAt ? formatIstTimestamp(state.lastSyncedAt) : "never";
+    elStamp.textContent = `Stale · synced ${lastTxt}`;
+    elStamp.title = `Last refresh failed (${state.lastSyncError || "network error"}). Preserving last valid snapshot.`;
+    return;
+  }
+  const syncLabel = state.lastSyncedAt ? formatIstTimestamp(state.lastSyncedAt) : "Waiting";
+  const pollLabel = state.autoRefresh ? `${Math.round(state.lastPollIntervalMs / 1000)}s` : "manual";
+  elStamp.textContent = state.lastSyncedAt ? `Synced ${syncLabel} (${pollLabel})` : "Waiting";
+  elStamp.title = state.lastSyncedAt ? formatUtcTimestamp(state.lastSyncedAt) : "";
 }
 
 function activeMorningReport() {
@@ -285,7 +405,7 @@ function renderAll(snap) {
     state.selectedReportSessionKey = state.selectedSessionKey;
   }
   replaceBadge("global-state-pill", snap.overall_state);
-  replaceBadge("connection-status-pill", "connected", "success");
+  replaceBadge("connection-status-pill", state.lastSyncFailed ? (state.pollFailures > 1 ? "stale" : "disconnected") : "connected", state.lastSyncFailed ? "critical" : "success");
   const schedRun = Boolean(snap.session?.scheduler_running || snap.session?.worker_running);
   replaceBadge("scheduler-status-pill", schedRun ? "running" : (snap.session?.process_state || "idle"), schedRun ? "accent" : "neutral");
   replaceBadge("mode-status-pill", snap.ai_budget?.operating_mode || "not_initialized");
@@ -298,10 +418,7 @@ function renderAll(snap) {
   document.querySelector("#stop-info-btn .dot").classList.toggle("dot-critical", stopActive);
   document.getElementById("demo-preview-banner").hidden = !snap.is_demo_preview;
   document.getElementById("empty-evidence-banner").hidden = snap.runtime_evidence_available || snap.is_demo_preview;
-  const syncStampEl = document.getElementById("last-synced");
-  const syncLabel = snap.generated_at ? formatIstTimestamp(snap.generated_at) : "now";
-  syncStampEl.textContent = `Synced ${syncLabel} (${Math.round(state.lastPollIntervalMs / 1000)}s)`;
-  syncStampEl.title = snap.generated_at ? formatUtcTimestamp(snap.generated_at) : "";
+  updateSyncStamp();
 
   renderOverview(snap); renderAgents(snap); renderTasks(snap);
   renderSecurity(snap); renderRecovery(snap); renderMorningReport(activeMorningReport());
@@ -310,40 +427,139 @@ function renderAll(snap) {
   if ((document.getElementById("global-search").value || "").trim()) renderGlobalSearch();
 }
 
-function buildMetricChart(points, metricKey) {
-  const valid = points.map((p) => ({ ts: p.timestamp, val: p[metricKey] })).filter((p) => typeof p.val === "number" && !Number.isNaN(p.val));
-  if (!valid.length) return el("p", { class: "meta-text", text: "No timestamped telemetry observations available in selected window." });
+function buildMetricChart(points, metricKey, latestSummary) {
+  const cfg = CHART_METRICS[metricKey] || CHART_METRICS.coverage_percent;
+  const series = (Array.isArray(points) ? points : []).map((p) => {
+    const raw = p?.[metricKey];
+    const num = (typeof raw === "number" && !Number.isNaN(raw)) ? raw : null;
+    return { ts: p?.timestamp || null, val: num, rawObs: p || null };
+  });
+  const valid = series.filter((p) => p.val !== null);
+  const missingCount = series.length - valid.length;
+  if (!valid.length) {
+    return el("p", { class: "meta-text", text: missingCount ? `${missingCount} observation(s) present, but ${cfg.label} is unavailable (missing values are not plotted as zero).` : "No timestamped telemetry observations available in selected window." });
+  }
 
-  const w = 520, h = 160, padL = 38, padR = 14, padT = 14, padB = 26;
+  const w = 560, h = 176, padL = 52, padR = 20, padT = 18, padB = 28;
   const vals = valid.map((p) => p.val);
-  const minV = metricKey === "coverage_percent" ? Math.max(0, Math.floor(Math.min(...vals) - 5)) : 0;
-  const maxV = metricKey === "coverage_percent" ? Math.min(100, Math.ceil(Math.max(...vals) + 5)) : Math.max(1, Math.max(...vals) * 1.15);
+  let minV, maxV, ticks;
+  if (cfg.isPercent) {
+    minV = Math.max(0, Math.floor(Math.min(...vals) - 2));
+    maxV = Math.min(100, Math.ceil(Math.max(...vals) + 2));
+    if (maxV - minV < 4) {
+      minV = Math.max(0, minV - 2);
+      maxV = Math.min(100, maxV + 2);
+    }
+    ticks = [minV, minV + (maxV - minV) / 2, maxV];
+  } else {
+    minV = 0;
+    const rawMax = Math.max(1, ...vals);
+    maxV = Math.max(2, Math.ceil(rawMax * 1.15));
+    const mid = Math.round(maxV / 2);
+    ticks = Array.from(new Set([0, mid, maxV]));
+  }
   const spanV = Math.max(1, maxV - minV);
-  const svg = svgEl("svg", { class: "chart-svg", viewBox: `0 0 ${w} ${h}`, role: "img", "aria-label": `${metricKey} observation chart` });
+  const isZoomed = cfg.isPercent && (minV > 0 || maxV < 100);
+  const svg = svgEl("svg", { class: "chart-svg", viewBox: `0 0 ${w} ${h}`, role: "img", "aria-label": `${cfg.label} observation chart (${isZoomed ? `zoomed ${minV}% to ${maxV}%` : `scale ${minV} to ${maxV}`})` });
 
-  for (let i = 0; i <= 2; i += 1) {
-    const frac = i / 2, y = padT + (h - padT - padB) * (1 - frac);
+  for (const tv of ticks) {
+    const frac = (tv - minV) / spanV;
+    const y = padT + (h - padT - padB) * (1 - frac);
     svg.append(svgEl("line", { class: "chart-grid", x1: padL, y1: y, x2: w - padR, y2: y }));
-    svg.append(svgEl("text", { class: "chart-label", x: 4, y: y + 4 }, [document.createTextNode(String(Math.round((minV + spanV * frac) * 10) / 10))]));
+    svg.append(svgEl("text", { class: "chart-label", x: padL - 6, y: y + 4, "text-anchor": "end" }, [document.createTextNode(cfg.formatTick(tv))]));
   }
   svg.append(svgEl("line", { class: "chart-axis", x1: padL, y1: h - padB, x2: w - padR, y2: h - padB }));
 
-  const coords = valid.map((pt, idx) => ({
-    x: valid.length === 1 ? (padL + w - padR) / 2 : padL + (idx / (valid.length - 1)) * (w - padL - padR),
-    y: padT + ((maxV - pt.val) / spanV) * (h - padT - padB), val: pt.val, ts: pt.ts,
+  const positioned = series.map((pt, idx) => ({
+    ...pt,
+    x: series.length === 1 ? (padL + w - padR) / 2 : padL + (idx / (series.length - 1)) * (w - padL - padR),
+    y: pt.val === null ? null : padT + ((maxV - pt.val) / spanV) * (h - padT - padB),
   }));
-  if (coords.length > 1) {
-    const linePts = coords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(" ");
-    svg.append(svgEl("polygon", { class: "chart-area", points: `${coords[0].x.toFixed(1)},${h - padB} ${linePts} ${coords.at(-1).x.toFixed(1)},${h - padB}` }));
-    svg.append(svgEl("polyline", { class: "chart-line", points: linePts }));
-  }
-  for (const c of coords) {
-    svg.append(svgEl("circle", { class: "chart-dot", cx: c.x, cy: c.y, r: valid.length === 1 ? 5 : 3.5 }, [svgEl("title", {}, [document.createTextNode(`${formatShortTime(c.ts)}: ${c.val}`)])]));
-  }
-  svg.append(svgEl("text", { class: "chart-label", x: padL, y: h - 6 }, [document.createTextNode(formatShortTime(coords[0].ts))]));
-  if (coords.length > 1) svg.append(svgEl("text", { class: "chart-label", x: w - 62, y: h - 6 }, [document.createTextNode(formatShortTime(coords.at(-1).ts))]));
 
-  return el("div", {}, [svg, el("p", { class: "meta-text", text: valid.length === 1 ? `Single verified observation at ${formatShortTime(valid[0].ts)}: ${valid[0].val}.` : `${valid.length} timestamped observations shown.` })]);
+  // Draw contiguous segments only; never bridge/interpolate across missing values!
+  const segments = [];
+  let curSeg = [];
+  for (const pt of positioned) {
+    if (pt.val === null) {
+      if (curSeg.length) { segments.push(curSeg); curSeg = []; }
+    } else {
+      curSeg.push(pt);
+    }
+  }
+  if (curSeg.length) segments.push(curSeg);
+
+  for (const seg of segments) {
+    if (seg.length > 1) {
+      const linePts = seg.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(" ");
+      svg.append(svgEl("polygon", { class: "chart-area", points: `${seg[0].x.toFixed(1)},${h - padB} ${linePts} ${seg.at(-1).x.toFixed(1)},${h - padB}` }));
+      svg.append(svgEl("polyline", { class: "chart-line", points: linePts }));
+    }
+  }
+
+  const latestValid = valid.at(-1);
+  const latestPos = positioned.filter((p) => p.val !== null).at(-1);
+  const defaultReadout = () => {
+    const obs = latestValid.rawObs || {};
+    const extra = metricKey === "tests_passed" && (obs.tests_failed !== undefined || obs.tests_skipped !== undefined)
+      ? ` · ${obs.tests_failed ?? 0} failed · ${obs.tests_skipped ?? 0} skipped`
+      : "";
+    return `Latest: ${cfg.formatValue(latestValid.val)}${extra} at ${formatDualTimeText(latestValid.ts)}`;
+  };
+  const readoutBar = el("div", { class: "chart-tooltip-bar", role: "status", "aria-live": "polite", text: defaultReadout() });
+  const describePoint = (pt) => {
+    const obs = pt.rawObs || {};
+    const extra = metricKey === "tests_passed" && (obs.tests_failed !== undefined || obs.tests_skipped !== undefined)
+      ? ` (${obs.tests_failed ?? 0} failed, ${obs.tests_skipped ?? 0} skipped)`
+      : "";
+    return `${cfg.formatValue(pt.val)}${extra} · ${formatDualTimeText(pt.ts)}${pt === latestPos ? " [Latest]" : ""}`;
+  };
+
+  for (const c of positioned) {
+    if (c.val === null) continue;
+    const isLatest = c === latestPos;
+    if (isLatest) {
+      svg.append(svgEl("circle", { class: "chart-dot-ring", cx: c.x, cy: c.y, r: 9 }));
+    }
+    const dot = svgEl("circle", {
+      class: `chart-dot${isLatest ? " chart-dot-latest" : ""}`,
+      cx: c.x, cy: c.y, r: isLatest ? 5.5 : (valid.length === 1 ? 5 : 3.8),
+      tabindex: "0", role: "button",
+      "aria-label": describePoint(c),
+    }, [svgEl("title", {}, [document.createTextNode(describePoint(c))])]);
+    const show = () => { readoutBar.textContent = describePoint(c); };
+    dot.addEventListener("mouseenter", show);
+    dot.addEventListener("focus", show);
+    dot.addEventListener("click", show);
+    dot.addEventListener("mouseleave", () => { readoutBar.textContent = defaultReadout(); });
+    dot.addEventListener("blur", () => { readoutBar.textContent = defaultReadout(); });
+    svg.append(dot);
+  }
+
+  const firstPos = positioned.find((p) => p.ts);
+  const lastPos = positioned.slice().reverse().find((p) => p.ts);
+  if (firstPos) svg.append(svgEl("text", { class: "chart-label", x: padL, y: h - 7 }, [document.createTextNode(formatShortTime(firstPos.ts))]));
+  if (lastPos && lastPos !== firstPos) svg.append(svgEl("text", { class: "chart-label", x: w - padR, y: h - 7, "text-anchor": "end" }, [document.createTextNode(formatShortTime(lastPos.ts))]));
+
+  const summaryBadge = isZoomed
+    ? badgeFor(`Zoomed scale: ${minV}%–${maxV}% (not 0%–100%)`, "warning")
+    : badgeFor(`Scale: ${minV}${cfg.isPercent ? "%" : ""}–${maxV}${cfg.isPercent ? "%" : ""}`, "neutral");
+
+  const currentDisplay = latestSummary || cfg.formatValue(latestValid.val);
+  const metaParts = [
+    valid.length === 1 ? "Single verified observation" : `${valid.length} valid observation(s)`,
+    isZoomed ? "Zoomed percentage range" : "Zero-based scale",
+  ];
+  if (missingCount > 0) metaParts.push(`${missingCount} missing observation(s) omitted (not zero/interpolated)`);
+
+  return el("div", {}, [
+    el("div", { class: "chart-summary-row" }, [
+      el("span", { class: "chart-current-value", text: currentDisplay }),
+      summaryBadge,
+    ]),
+    svg,
+    readoutBar,
+    el("p", { class: "meta-text", text: metaParts.join(" · ") }),
+  ]);
 }
 
 function renderOverview(snap) {
@@ -371,19 +587,36 @@ function renderOverview(snap) {
   const chartCard = document.getElementById("overview-chart-card");
   clearNode(chartCard);
   const obs = filterBySessionAndRange(snap.telemetry_history || [], "timestamp");
+  const latestChartSummary = state.chartMetric === "coverage_percent"
+    ? (m.overall_coverage_percent !== null && m.overall_coverage_percent !== undefined ? `${Number(m.overall_coverage_percent).toFixed(2)}%` : null)
+    : (state.chartMetric === "tests_passed" && m.tests_total !== null && m.tests_total !== undefined
+      ? `${m.tests_passed ?? 0} passed (${m.tests_failed ?? 0} failed, ${m.tests_skipped ?? 0} skipped)`
+      : (state.chartMetric === "ruff_findings" && snap.security_and_quality?.lint?.findings !== undefined && snap.security_and_quality?.lint?.findings !== null
+        ? `${snap.security_and_quality.lint.findings} findings`
+        : null));
   chartCard.append(
     el("div", { class: "card-head" }, [
       el("h2", { text: "Telemetry Observations" }),
-      el("div", { class: "segmented", role: "group", "aria-label": "Select telemetry metric" }, [["coverage_percent", "Coverage %"], ["tests_passed", "Tests Passed"], ["ruff_findings", "Ruff Findings"]].map(([k, lbl]) =>
-        el("button", { type: "button", class: "seg-btn", "aria-pressed": state.chartMetric === k ? "true" : "false", text: lbl, onclick: () => { state.chartMetric = k; renderOverview(snap); } })
+      el("div", { class: "segmented", role: "group", "aria-label": "Select telemetry metric" }, Object.entries(CHART_METRICS).map(([k, cfg]) =>
+        el("button", { type: "button", class: "seg-btn", "aria-pressed": state.chartMetric === k ? "true" : "false", text: cfg.tab, onclick: () => { state.chartMetric = k; renderOverview(snap); } })
       )),
     ]),
-    buildMetricChart(obs, state.chartMetric)
+    buildMetricChart(obs, state.chartMetric, latestChartSummary)
   );
 
   const qualCard = document.getElementById("overview-quality-card");
   clearNode(qualCard);
-  const conds = gateLocal.quality_gate?.conditions || [];
+  const locConds = gateLocal.quality_gate?.conditions || [];
+  const cloudConds = gateCloud.quality_gate?.conditions || [];
+  const cloudUrl = safeExternalCloudUrl(gateCloud.project_url);
+  const passRate = m.tests_total ? `${((Number(m.tests_passed || 0) / Number(m.tests_total)) * 100).toFixed(1)}%` : "Unavailable";
+  const locNewCov = gateLocal.new_measures?.new_coverage;
+  const locNewDup = gateLocal.new_measures?.new_duplicated_lines_density;
+  const locNewViol = gateLocal.new_measures?.new_violations;
+  const cloudNewCov = gateCloud.new_measures?.new_coverage;
+  const cloudNewDup = gateCloud.new_measures?.new_duplicated_lines_density;
+  const cloudSecRating = gateCloud.security_rating || formatSonarRating(gateCloud.measures?.security_rating);
+  const cloudNewSecRating = gateCloud.new_security_rating || formatSonarRating(gateCloud.new_measures?.new_security_rating);
   qualCard.append(
     el("h2", { text: "Test & Quality Gate Breakdown" }),
     buildSvgStackedBar(
@@ -392,28 +625,52 @@ function renderOverview(snap) {
         : [{ value: 1, color: "#334155" }],
       "Test breakdown bar"
     ),
-    kvList([
-      ["Passed / Failed / Skipped", m.tests_total !== null && m.tests_total !== undefined ? `${m.tests_passed ?? 0} / ${m.tests_failed ?? 0} / ${m.tests_skipped ?? 0}` : "Unavailable"],
-      ["Local SonarQube Gate", badgeFor(gateLocal.status || "unavailable")],
-      ["Cloud SonarQube Gate", badgeFor(gateCloud.status || "not_configured")],
-      ["MQR Sec / Rel / Maint", `${m.security_findings_count ?? "—"} / ${m.reliability_findings_count ?? "—"} / ${m.maintainability_findings_count ?? "—"}`],
+    el("div", { class: "quality-group" }, [
+      el("p", { class: "quality-group-title", text: "Pytest & Python Statement Coverage" }),
+      kvList([
+        ["Tests (P / F / S)", m.tests_total !== null && m.tests_total !== undefined ? `${m.tests_passed ?? 0} / ${m.tests_failed ?? 0} / ${m.tests_skipped ?? 0} (${passRate})` : "Unavailable"],
+        ["Python Statement Cov.", m.overall_coverage_percent !== null && m.overall_coverage_percent !== undefined ? `${Number(m.overall_coverage_percent).toFixed(2)}% (coverage.xml)` : "Unavailable"],
+        ["Ruff Findings", snap.security_and_quality?.lint?.findings !== undefined && snap.security_and_quality?.lint?.findings !== null ? `${snap.security_and_quality.lint.findings} findings` : "Unavailable"],
+      ]),
     ]),
-    conds.length
-      ? el("ul", { class: "timeline" }, conds.slice(0, 4).map((c) => el("li", { class: "timeline-item" }, [el("strong", { text: c.metric }), ` ${c.actual || "—"} (${c.comparator || ""} ${c.threshold || ""}) `, badgeFor(c.status)])))
-      : el("p", { class: "meta-text", text: "No active local quality gate condition details captured." })
+    el("div", { class: "quality-group" }, [
+      el("p", { class: "quality-group-title", text: "Local SonarQube Server" }),
+      kvList([
+        ["Local Gate", badgeFor(gateLocal.status || "unavailable")],
+        ["Overall / New Cov.", `${gateLocal.measures?.coverage !== undefined ? `${gateLocal.measures.coverage}%` : "—"} / ${locNewCov !== undefined && locNewCov !== null ? `${locNewCov}%` : "—"}`],
+        ["New Dup. / New Viol.", `${locNewDup !== undefined && locNewDup !== null ? `${locNewDup}%` : "—"} / ${locNewViol !== undefined && locNewViol !== null ? String(locNewViol) : "—"}`],
+        ["Analyzed Commit", el("span", {}, [el("span", { class: "mono", text: prov.local_sonar_commit || "unknown" }), " ", badgeFor(prov.local_sonar_freshness || "unavailable")])],
+      ]),
+    ]),
+    el("div", { class: "quality-group" }, [
+      el("p", { class: "quality-group-title", text: "Official SonarQube Cloud" }),
+      kvList([
+        ["Cloud Gate", el("span", {}, [badgeFor(gateCloud.status || "not_configured"), ...(cloudUrl ? [" ", el("a", { class: "ext-link", href: cloudUrl, target: "_blank", rel: "noopener noreferrer", text: "Open Cloud ↗" })] : [])])],
+        ["Cloud New Cov. / Dup.", `${cloudNewCov !== undefined && cloudNewCov !== null ? `${Number(cloudNewCov).toFixed(2)}%` : "—"} / ${cloudNewDup !== undefined && cloudNewDup !== null ? `${Number(cloudNewDup).toFixed(2)}%` : "—"}`],
+        ["Security Rating (New/All)", `${cloudNewSecRating || "—"} / ${cloudSecRating || "—"}`],
+        ["Analyzed Commit", el("span", {}, [el("span", { class: "mono", text: prov.cloud_sonar_commit || "unknown" }), " ", badgeFor(prov.cloud_sonar_freshness || "unavailable")])],
+      ]),
+    ]),
+    (locConds.length || cloudConds.length)
+      ? el("ul", { class: "timeline" }, [
+          ...locConds.slice(0, 3).map((c) => el("li", { class: "timeline-item" }, [el("strong", { text: `Local · ${METRIC_LABELS[c.metric] || c.metric}` }), ` ${formatMetricConditionValue(c.metric, c.actual)} (target ${formatMetricThreshold(c.metric, c.comparator, c.threshold)}) `, badgeFor(c.status)])),
+          ...cloudConds.slice(0, 2).map((c) => el("li", { class: "timeline-item" }, [el("strong", { text: `Cloud · ${METRIC_LABELS[c.metric] || c.metric}` }), ` ${formatMetricConditionValue(c.metric, c.actual)} (target ${formatMetricThreshold(c.metric, c.comparator, c.threshold)}) `, badgeFor(c.status)])),
+        ])
+      : el("p", { class: "meta-text", text: "No quality gate condition measurements captured yet." })
   );
 
   const repoCard = document.getElementById("overview-repo-card"), repo = snap.repository_workspace;
   clearNode(repoCard);
   repoCard.append(
-    el("h2", { text: "Repository Workspace" }),
+    el("h2", { text: "Repository Workspace & Revision Provenance" }),
     repo
       ? kvList([
           ["Repository", `${repo.repo_id} (${repo.adapter})`],
-          ["Branch / Commit", `${repo.git?.branch || "—"} · ${String(repo.git?.commit || "").slice(0, 10) || "unborn"}`],
+          ["Live Git HEAD", el("span", { class: "mono", text: `${repo.git?.branch || "—"} · ${prov.current_git_head || String(repo.git?.commit || "").slice(0, 12) || "unborn"}` })],
+          ["Registry Commit", el("span", {}, [el("span", { class: "mono", text: prov.repo_commit || "unavailable" }), " ", badgeFor(prov.repo_registry_freshness || "unavailable")])],
+          ["Tests Observation", el("span", {}, [el("span", { class: "mono", text: prov.source_commit || "unavailable" }), " ", badgeFor(prov.freshness_status || "unavailable")])],
           ["Working Tree", repo.git?.is_git ? (repo.git?.dirty ? "Dirty working tree" : "Clean") : "Non-Git snapshot"],
           ["Tests / Languages", `${repo.test_framework || "none"} · ${(repo.languages || []).join(", ")}`],
-          ["Write Boundaries", (repo.write_boundaries || []).join(", ") || "Restricted"],
         ])
       : el("p", { class: "meta-text", text: "No repository formally onboarded yet. Run: python run_onboarding.py --path ." })
   );
@@ -633,7 +890,8 @@ function openTaskDialog(task) {
 function renderSecurity(snap) {
   const sq = snap.security_and_quality || {}, loc = sq.sonar_local || {}, cld = sq.sonar_cloud || {};
   const activeSonar = state.sonarEnvTab === "cloud" ? cld : loc, activeGate = activeSonar.quality_gate || {}, hist = activeSonar.last_verified_historical;
-
+  const prov = snap.overview_metrics?.telemetry_provenance || {};
+  const activeCloudUrl = safeExternalCloudUrl(cld.project_url);
   const envGrid = document.getElementById("sonar-env-grid");
   clearNode(envGrid);
   envGrid.append(
@@ -646,21 +904,27 @@ function renderSecurity(snap) {
       ]),
       kvList([
         ["Selected Environment", state.sonarEnvTab === "cloud" ? "Official SonarQube Cloud" : "Local SonarQube Server"],
-        ["Quality Gate", badgeFor(activeSonar.status || "unavailable")], ["Raw Status", activeGate.raw_status || "Unavailable"],
-        ["Project Key", activeSonar.project_key || "nightops-ai"], ["Analyzed At", activeSonar.analyzed_at || "Unavailable"],
-        ["Freshness", activeSonar.available ? "Verified snapshot" : (activeSonar.note || activeSonar.recovery_hint || "Disconnected")],
+        ["Quality Gate", badgeFor(activeSonar.status || "unavailable")],
+        ["Raw / Connection", `${activeGate.raw_status || "Unavailable"} · ${activeSonar.connection_status || (activeSonar.available ? "connected" : "not_connected")}`],
+        ["Project Key", activeSonar.project_key || "nightops-ai"],
+        ["Analyzed Commit", el("span", {}, [el("span", { class: "mono", text: state.sonarEnvTab === "cloud" ? (prov.cloud_sonar_commit || activeSonar.analyzed_commit || "unknown") : (prov.local_sonar_commit || activeSonar.analyzed_commit || "unknown") }), " ", badgeFor(state.sonarEnvTab === "cloud" ? (prov.cloud_sonar_freshness || "unavailable") : (prov.local_sonar_freshness || "unavailable"))])],
+        ["Analyzed At", activeSonar.analyzed_at ? formatDualTimeText(activeSonar.analyzed_at) : "Unavailable"],
+        ["Freshness / Note", activeSonar.available ? "Verified snapshot" : (activeSonar.note || activeSonar.recovery_hint || "Disconnected")],
+        ...(state.sonarEnvTab === "cloud" && activeCloudUrl ? [["Official Project", el("a", { class: "ext-link", href: activeCloudUrl, target: "_blank", rel: "noopener noreferrer", text: "Open SonarQube Cloud ↗" })]] : []),
       ]),
       hist ? el("p", { class: "alert-banner alert-warning", text: `DISCONNECTED: Last verified HISTORICAL local scan (${formatShortTime(hist.analyzed_at)}): ${hist.quality_gate?.status || "unknown"}.` }) : el("p", { class: "meta-text", text: sq.local_vs_cloud_note || "" }),
     ]),
     el("article", { class: "card" }, [
-      el("h2", { text: "Quality Gate Conditions & Measures" }),
+      el("h2", { text: `${state.sonarEnvTab === "cloud" ? "Cloud" : "Local"} Quality Gate Conditions & Measures` }),
       (activeGate.conditions || []).length
-        ? el("ul", { class: "timeline" }, activeGate.conditions.map((c) => el("li", { class: "timeline-item" }, [el("strong", { text: c.metric }), ` = ${c.actual || "—"} (target ${c.comparator || ""} ${c.threshold || ""}) `, badgeFor(c.status)])))
+        ? el("ul", { class: "timeline" }, activeGate.conditions.map((c) => el("li", { class: "timeline-item" }, [el("strong", { text: METRIC_LABELS[c.metric] || c.metric }), ` = ${formatMetricConditionValue(c.metric, c.actual)} (target ${formatMetricThreshold(c.metric, c.comparator, c.threshold)}) `, badgeFor(c.status)])))
         : el("p", { class: "meta-text", text: "No gate condition measurements returned for this environment." }),
       kvList([
-        ["Overall Coverage", sq.coverage?.percent !== null && sq.coverage?.percent !== undefined ? `${sq.coverage.percent}%` : "Unavailable"],
-        ["New-Code Coverage", activeSonar.new_measures?.new_coverage ? `${activeSonar.new_measures.new_coverage}%` : "Unavailable"],
-        ["Duplication (New)", activeSonar.new_measures?.new_duplicated_lines_density !== undefined ? `${activeSonar.new_measures.new_duplicated_lines_density}%` : "Unavailable"],
+        ["Python Statement Cov.", sq.coverage?.percent !== null && sq.coverage?.percent !== undefined ? `${Number(sq.coverage.percent).toFixed(2)}% (coverage.xml)` : "Unavailable"],
+        ["Sonar Overall Cov.", activeSonar.measures?.coverage !== undefined ? `${activeSonar.measures.coverage}%` : "Unavailable"],
+        ["New-Code Coverage", activeSonar.new_measures?.new_coverage !== undefined && activeSonar.new_measures?.new_coverage !== null ? `${Number(activeSonar.new_measures.new_coverage).toFixed(2)}%` : "Unavailable"],
+        ["New-Code Duplication", activeSonar.new_measures?.new_duplicated_lines_density !== undefined && activeSonar.new_measures?.new_duplicated_lines_density !== null ? `${Number(activeSonar.new_measures.new_duplicated_lines_density).toFixed(3)}%` : "Unavailable"],
+        ...(state.sonarEnvTab === "cloud" ? [["Security Rating (New/All)", `${activeSonar.new_security_rating || formatSonarRating(activeSonar.new_measures?.new_security_rating)} / ${activeSonar.security_rating || formatSonarRating(activeSonar.measures?.security_rating)}`]] : [["New Violations", activeSonar.new_measures?.new_violations !== undefined ? String(activeSonar.new_measures.new_violations) : "—"]]),
       ]),
     ])
   );
@@ -727,11 +991,13 @@ function renderSecurity(snap) {
     clearNode(issuesCard);
     issuesCard.dataset.envRendered = state.sonarEnvTab;
     issuesCard.append(el("div", { class: "toolbar" }, [
-      el("h2", { text: `SonarQube Issues (${activeSonar.issues?.total ?? 0})` }),
+      el("h2", { id: "sonar-issues-heading", text: `SonarQube Issues (${activeSonar.issues?.total ?? 0})` }),
       el("div", { class: "field-group grow" }, [el("label", { for: "sonar-issue-search", text: "Search issues" }), el("input", { id: "sonar-issue-search", type: "search", value: state.sonarIssueSearch, placeholder: "Rule, file path, message", oninput: (e) => { state.sonarIssueSearch = e.target.value.trim().toLowerCase(); renderIssuesTable(); } })]),
       el("div", { class: "field-group" }, [el("label", { for: "sonar-sev-filter", text: "Severity" }), el("select", { id: "sonar-sev-filter", onchange: (e) => { state.sonarSeverityFilter = e.target.value; renderIssuesTable(); } }, ["all", "BLOCKER", "CRITICAL", "HIGH", "MAJOR", "MEDIUM", "MINOR", "LOW", "INFO"].map((opt) => el("option", { value: opt, text: opt === "all" ? "All severities" : opt, selected: state.sonarSeverityFilter === opt })))]),
     ]), el("div", { id: "sonar-issues-table-host" }));
   }
+  const headingEl = document.getElementById("sonar-issues-heading");
+  if (headingEl) headingEl.textContent = `SonarQube Issues (${activeSonar.issues?.total ?? 0})`;
   renderIssuesTable();
 
   const gapsCard = document.getElementById("coverage-gaps-card"), gaps = sq.coverage_gaps || [];
@@ -741,14 +1007,16 @@ function renderSecurity(snap) {
 
 function renderRecovery(snap) {
   const rc = snap.recovery_center || {}, tx = rc.transaction_status || {}, kpiHost = document.getElementById("recovery-kpis");
-  const cur = rc.current_recovery_demonstration || rc.verified_recovery_record || null;
+  const isActiveDemo = Boolean(rc.is_active_demo);
+  const cur = rc.active_recovery_demonstration || rc.current_recovery_demonstration || rc.verified_recovery_record || null;
+  const histVer = rc.historical_verified_recovery || rc.verified_recovery_record || null;
   const counts = cur?.stage_execution_counts || {};
   clearNode(kpiHost);
   for (const [label, val] of [
-    ["Recovery State", humanLabel(cur?.lifecycle_state || rc.verification_tiers?.live_omega_native_recovery || "ready")],
+    [isActiveDemo ? "Active Recovery Stage" : "Recovery State", humanLabel(cur?.lifecycle_state || rc.verification_tiers?.live_omega_native_recovery || "ready")],
     ["Interrupted Stage", rc.interrupted_stage || cur?.interrupted_stage || "None"],
     ["Original / Restart PID", cur ? `${cur.original_pid ?? "—"} → ${cur.restarted_pid ?? "—"}` : "—"],
-    ["Recovery Duration", cur?.recovery_duration_seconds !== undefined ? `${cur.recovery_duration_seconds}s` : `${(rc.completed_stages || []).length} stages`],
+    ["Recovery Duration", cur?.recovery_duration_seconds !== undefined ? `${cur.recovery_duration_seconds}s` : (isActiveDemo ? "In progress" : `${(rc.completed_stages || []).length} stages`)],
   ]) {
     kpiHost.append(el("article", { class: "card kpi-card" }, [el("p", { class: "kpi-label", text: label }), el("p", { class: "kpi-value", text: val })]));
   }
@@ -756,29 +1024,61 @@ function renderRecovery(snap) {
   clearNode(cpCard); clearNode(tiersCard);
   const steps = rc.lifecycle_steps || [];
   cpCard.append(
-    el("h2", { text: "Native Omega Recovery Lifecycle & Checkpoints" }),
+    el("div", { class: "card-head" }, [
+      el("h2", { text: isActiveDemo ? "Active Native Omega Recovery Lifecycle (Live)" : "Native Omega Recovery Lifecycle" }),
+      badgeFor(isActiveDemo ? (cur?.lifecycle_state || "running") : (cur?.lifecycle_state === "verified" ? "verified" : (cur?.lifecycle_state || "ready"))),
+    ]),
     steps.length
-      ? el("div", { class: "funnel-row" }, steps.map((st) => el("div", { class: "funnel-step" }, [el("span", { class: "meta-text", text: st.label }), badgeFor(st.status === "current" ? cur?.lifecycle_state || "running" : st.status)])))
+      ? el("div", { class: "lifecycle-stepper", role: "list", "aria-label": "Native Omega recovery lifecycle stages" }, steps.map((st) => {
+          const isCur = st.status === "current";
+          const stClass = isCur
+            ? (cur?.lifecycle_state === "interrupted" ? "is-interrupted" : "is-current")
+            : (st.status === "completed" ? "is-completed" : (st.status === "failed" ? "is-failed" : ""));
+          const badgeKey = isCur ? (cur?.lifecycle_state || "running") : st.status;
+          const stepTs = rc.lifecycle_step_timestamps?.[st.key] || st.timestamp;
+          return el("div", { class: `lifecycle-step ${stClass}`, role: "listitem", "aria-current": isCur ? "step" : false }, [
+            el("span", { class: "lifecycle-step-label", text: st.label }),
+            badgeFor(badgeKey),
+            el("span", { class: "lifecycle-step-ts", text: stepTs && st.status !== "pending" ? formatShortTime(stepTs) : (st.status === "pending" ? "Pending" : "—") }),
+          ]);
+        }))
       : el("p", { class: "meta-text", text: "No lifecycle state recorded." }),
     kvList([
-      ["Recovery Task / Workflow", cur ? `${cur.task_id} · ${cur.workflow_run_id || "—"}` : "No active recovery demo"],
-      ["PID Transition", cur ? `Original PID ${cur.original_pid ?? "—"} → Restarted PID ${cur.restarted_pid ?? "—"} (${cur.termination_confirmed ? "kill confirmed" : "active"})` : "Unavailable"],
+      ["Mode Classification", isActiveDemo ? "Active isolated demonstration" : (cur?.lifecycle_state === "verified" ? "Last verified isolated run (separate from scheduler)" : "No active run")],
+      ["Recovery Task / Workflow", cur ? `${cur.task_id} · ${cur.workflow_run_id || "—"}` : "No recovery demo recorded"],
+      ["PID Transition", cur ? `Original PID ${cur.original_pid ?? "—"} → Restarted PID ${cur.restarted_pid ?? "—"} (${cur.termination_confirmed ? "kill confirmed" : "pending/running"})` : "Unavailable"],
       ["Checkpoint Progression", cur ? `Seq ${cur.pre_checkpoint_sequence ?? 0} → ${cur.post_checkpoint_sequence ?? "pending"}` : `Latest seq ${cp?.checkpoint_sequence ?? 0}`],
-      ["Checkpoint File", el("span", { class: "mono", text: cp?.file || "None persisted" })],
+      ["Last Completed Checkpoint", cur ? `${(cur.completed_nodes_after_resume || cur.completed_nodes_before_crash || []).at(-1) || "—"} (seq ${cur.post_checkpoint_sequence ?? cur.pre_checkpoint_sequence ?? 0})` : (cp?.file || "None persisted")],
       ["Worker Startup / Interrupted", cur ? `${formatShortTime(cur.worker_startup_at)} / ${formatShortTime(cur.interrupted_at)}` : "Unavailable"],
       ["Restarted / Resumed / Done", cur ? `${formatShortTime(cur.restarted_at)} / ${formatShortTime(cur.resumed_at)} / ${formatShortTime(cur.recovery_completed_at)}` : "Unavailable"],
-      ["Stage Exec Counts", Object.keys(counts).length ? `inspect=${counts.inspect ?? 0}, tirion=${counts.tirion ?? 0}, test=${counts.test ?? 0}, review=${counts.review ?? 0} · dup_prevented=${cur?.no_duplicate_stage_execution ? "yes" : "no"}` : "Unavailable"],
+      ["Duplicate Stage Prevention", Object.keys(counts).length ? `inspect=${counts.inspect ?? 0}, tirion=${counts.tirion ?? 0}, test=${counts.test ?? 0}, review=${counts.review ?? 0} · prevented=${cur?.no_duplicate_stage_execution ? "yes" : "no"}` : "Pending verification"],
       ["TX Journal State", tx.tx_journal_present ? badgeFor("recovery_required") : badgeFor("clean", "success")],
     ])
   );
-  tiersCard.append(el("h2", { text: "Recovery Verification Classification" }), kvList([
-    ["Omega Offline Resume", badgeFor(tiers.live_omega_native_recovery || "pending_ubuntu_integration")],
-    ["Python Subprocess Kill", badgeFor(tiers.python_subprocess_recovery || "unknown", "accent")],
-    ["Mocked Unit Tests", badgeFor(tiers.mocked_unit_recovery_tests || "unknown", "accent")],
-    ["Telemetry Integrity", rc.telemetry_corrupt ? badgeFor("corrupt_recovery_telemetry") : badgeFor(cur ? "verified" : "unavailable", cur ? "success" : "neutral")],
-    ["Historical Resumes", String((rc.historical_recovery_evidence || []).length)],
-    ["Preserved Restart Backup", el("span", { class: "mono", text: rc.preserved_interruption_backup || "None referenced" })],
-  ]), el("p", { class: "meta-text", text: rc.safety_note || "" }));
+  const showSeparateHistorical = Boolean(isActiveDemo && histVer && histVer.recovery_id !== cur?.recovery_id);
+  tiersCard.append(
+    el("h2", { text: "Recovery Verification Classification" }),
+    kvList([
+      ["Native Omega SDK Offline", badgeFor(tiers.live_omega_native_recovery || "pending_ubuntu_integration")],
+      ["Python Subprocess Recovery", badgeFor(tiers.python_subprocess_recovery || "unknown", "accent")],
+      ["Mocked Unit Recovery Tests", badgeFor(tiers.mocked_unit_recovery_tests || "unknown", "accent")],
+      ["Historical Scheduler Resumes", String(rc.historical_scheduler_resume_count ?? (rc.historical_recovery_evidence || []).length)],
+      ["Telemetry Integrity", rc.telemetry_corrupt ? badgeFor("corrupt_recovery_telemetry") : badgeFor(cur ? "verified" : "unavailable", cur ? "success" : "neutral")],
+      ["Preserved Restart Backup", el("span", { class: "mono", text: rc.preserved_interruption_backup || "None referenced" })],
+    ]),
+    ...(showSeparateHistorical ? [
+      el("div", { class: "quality-group" }, [
+        el("p", { class: "quality-group-title", text: "Last Verified Recovery (Historical — Unchanged)" }),
+        kvList([
+          ["Task / Recovery ID", `${histVer.task_id} · ${histVer.recovery_id || "—"}`],
+          ["PID Transition", `${histVer.original_pid ?? "—"} → ${histVer.restarted_pid ?? "—"}`],
+          ["Duration / Seq", `${histVer.recovery_duration_seconds ?? "—"}s · seq ${histVer.pre_checkpoint_sequence ?? 0} → ${histVer.post_checkpoint_sequence ?? "—"}`],
+          ["Verified At", dualTimeNode(histVer.recovery_completed_at)],
+        ]),
+      ]),
+    ] : []),
+    el("p", { class: "meta-text", text: rc.safety_note || "" })
+  );
 
   const tlCard = document.getElementById("recovery-timeline-card"), events = filterBySessionAndRange(rc.recovery_timeline || [], "timestamp"), interrupts = rc.observed_interruptions || [], histRes = rc.historical_recovery_evidence || [];
   clearNode(tlCard);
@@ -819,7 +1119,7 @@ function renderMorningReport(report) {
 }
 
 function getFilteredLogs(payload) {
-  const events = filterBySessionAndRange(payload.events || [], "timestamp");
+  const events = dedupeEvents(filterBySessionAndRange(payload.events || [], "timestamp"));
   const tf = (document.getElementById("log-task-filter").value || "").trim().toLowerCase(), df = (document.getElementById("log-date-from").value || "").trim();
   const sq = (document.getElementById("log-search").value || "").trim().toLowerCase(), ag = document.getElementById("log-agent-filter").value.toLowerCase(), sv = document.getElementById("log-severity-filter").value.toLowerCase();
   return events.filter((ev) => (!ag || String(ev.agent || "").toLowerCase() === ag) && (!sv || String(ev.severity || "").toLowerCase() === sv) && (!tf || String(ev.task_id || "").toLowerCase().includes(tf)) && (!df || String(ev.timestamp || "").slice(0, 10) >= df) && (!sq || `${ev.task_id} ${ev.event} ${ev.agent} ${ev.details || ""}`.toLowerCase().includes(sq)));
@@ -922,7 +1222,8 @@ function desiredPollIntervalMs(snap) {
     snap?.overall_state === "running"
     || snap?.session?.scheduler_running
     || snap?.session?.worker_running
-    || ["running", "checkpoint_saved", "interrupted", "restarting", "resuming"].includes(rcState)
+    || snap?.recovery_center?.is_active_demo
+    || ["ready", "running", "checkpoint_saved", "interrupted", "restarting", "resuming"].includes(rcState)
   );
   return active ? 5000 : 15000;
 }
@@ -944,13 +1245,14 @@ async function fetchSelectedMorningReport() {
     return state.selectedSessionReport;
   }
   if (state.reportInFlight) state.reportInFlight.abort();
+  const gen = ++state.reportRequestGen;
   const requestedKey = state.selectedSessionKey;
   const controller = new AbortController();
   state.reportInFlight = controller;
   renderMorningReport(null);
   try {
     const report = await fetchJson(`/api/morning-report${buildApiQuery({ format: "json" })}`, controller.signal);
-    if (state.selectedSessionKey === requestedKey) {
+    if (gen === state.reportRequestGen && state.selectedSessionKey === requestedKey) {
       state.selectedSessionReport = report;
       state.selectedReportSessionKey = requestedKey;
       renderMorningReport(report);
@@ -964,35 +1266,73 @@ async function fetchSelectedMorningReport() {
   }
 }
 
-async function refreshData() {
-  if (state.inFlight) return;
+function captureScrollPositions() {
+  const tableScrolls = [];
+  document.querySelectorAll(".table-wrapper").forEach((node, idx) => {
+    tableScrolls.push([idx, node.scrollTop, node.scrollLeft]);
+  });
+  return { x: window.scrollX, y: window.scrollY, tables: tableScrolls };
+}
+
+function restoreScrollPositions(saved) {
+  if (!saved) return;
+  const wrappers = document.querySelectorAll(".table-wrapper");
+  for (const [idx, top, left] of saved.tables || []) {
+    if (wrappers[idx]) { wrappers[idx].scrollTop = top; wrappers[idx].scrollLeft = left; }
+  }
+  window.scrollTo({ left: saved.x, top: saved.y, behavior: "auto" });
+}
+
+async function refreshData({ manual = false } = {}) {
+  if (state.inFlight) {
+    if (!manual) return;
+    state.inFlight.abort();
+  }
+  const gen = ++state.requestGen;
+  const requestedSession = state.selectedSessionKey;
   const controller = new AbortController();
   state.inFlight = controller;
+  const savedScroll = captureScrollPositions();
   try {
     const snap = await fetchJson(`/api/snapshot${buildApiQuery()}`, controller.signal);
+    if (gen !== state.requestGen) return;
     state.pollFailures = 0;
+    state.lastSyncFailed = false;
+    state.lastSyncError = "";
+    state.lastSyncedAt = new Date().toISOString();
     state.lastPollIntervalMs = desiredPollIntervalMs(snap);
     showAlert("");
     if (state.activeView === "logs" || hasActiveActivityFilter()) {
       await refreshActivity();
-    } else {
+    } else if (state.activityPayload) {
       state.activityPayload = null;
     }
-    renderAll(snap);
+    if (gen !== state.requestGen) return;
+    if (requestedSession === state.selectedSessionKey) {
+      renderAll(snap);
+      if (state.activeView === "morning-report" && state.selectedSessionKey !== "all" && state.selectedReportSessionKey !== state.selectedSessionKey) {
+        await fetchSelectedMorningReport();
+      }
+      restoreScrollPositions(savedScroll);
+    }
   } catch (err) {
-    if (err.name !== "AbortError") {
+    if (err.name !== "AbortError" && gen === state.requestGen) {
       state.pollFailures += 1;
+      state.lastSyncFailed = true;
+      state.lastSyncError = err.message || "fetch_error";
       replaceBadge("connection-status-pill", state.pollFailures > 1 ? "stale" : "disconnected", "critical");
-      showAlert(`Synchronization degraded/disconnected (${err.message}).`);
+      updateSyncStamp();
+      showAlert(`Synchronization degraded (${err.message}). Preserving last valid snapshot.`);
     }
   } finally {
-    state.inFlight = null;
-    scheduleNextPoll();
+    if (state.inFlight === controller) state.inFlight = null;
+    if (gen === state.requestGen) scheduleNextPoll();
   }
 }
 
 async function refreshActivity() {
   if (state.activityInFlight) state.activityInFlight.abort();
+  const gen = ++state.activityRequestGen;
   const controller = new AbortController();
   state.activityInFlight = controller;
   const q = new URLSearchParams({ limit: "200" });
@@ -1004,12 +1344,16 @@ async function refreshActivity() {
   if (df) q.set("from", `${df}T00:00:00`);
   try {
     const payload = await fetchJson(`/api/activity?${q.toString()}`, controller.signal);
+    if (gen !== state.activityRequestGen) return;
+    payload.events = dedupeEvents(payload.events || []);
     state.activityPayload = payload;
     renderLogs(payload);
   } catch (err) {
-    if (err.name !== "AbortError") showAlert(`Unable to load activity logs (${err.message}).`);
+    if (err.name !== "AbortError" && gen === state.activityRequestGen) {
+      showAlert(`Unable to load activity logs (${err.message}).`);
+    }
   } finally {
-    state.activityInFlight = null;
+    if (state.activityInFlight === controller) state.activityInFlight = null;
   }
 }
 
@@ -1060,9 +1404,16 @@ function setupPolling() {
     state.autoRefresh = !state.autoRefresh;
     e.currentTarget.textContent = state.autoRefresh ? "Auto-Refresh: On" : "Auto-Refresh: Off";
     e.currentTarget.setAttribute("aria-pressed", state.autoRefresh ? "true" : "false");
+    updateSyncStamp();
     if (state.autoRefresh) scheduleNextPoll(); else stop();
   });
-  document.addEventListener("visibilitychange", () => { if (document.hidden) stop(); else { void refreshData(); } });
+  document.addEventListener("visibilitychange", () => { if (document.hidden) stop(); else if (state.autoRefresh) { void refreshData(); } });
+  window.addEventListener("beforeunload", () => {
+    stop();
+    if (state.inFlight) state.inFlight.abort();
+    if (state.reportInFlight) state.reportInFlight.abort();
+    if (state.activityInFlight) state.activityInFlight.abort();
+  });
   scheduleNextPoll();
 }
 
@@ -1092,7 +1443,7 @@ function init() {
     });
   });
 
-  document.getElementById("manual-refresh-btn").addEventListener("click", refreshData);
+  document.getElementById("manual-refresh-btn").addEventListener("click", () => { void refreshData({ manual: true }); });
   document.getElementById("session-select").addEventListener("change", (e) => {
     state.selectedSessionKey = e.target.value;
     if (state.selectedSessionKey === "all") {

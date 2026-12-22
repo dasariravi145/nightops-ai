@@ -314,7 +314,17 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
     def _send_json(
         self, status: int, data: dict[str, Any], *, head_only: bool = False
     ) -> None:
-        encoded = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        raw_json = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+        # Apply lossless RFC 8259 Unicode escapes for HTML/JS-sensitive delimiters
+        # so dynamic JSON bytes never carry raw markup tags while decoding identically.
+        safe_json = (
+            raw_json.replace("&", "\\u0026")
+            .replace("<", "\\u003c")
+            .replace(">", "\\u003e")
+            .replace("\u2028", "\\u2028")
+            .replace("\u2029", "\\u2029")
+        )
+        encoded = safe_json.encode("utf-8")
         self._write_bytes(
             status,
             encoded,

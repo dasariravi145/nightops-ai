@@ -18,6 +18,7 @@ from agents.repo_onboarding import get_active_repository
 from agents.safety import _is_link_or_reparse
 from agents.session_accounting import _is_pid_running, summarize_recorded_sessions
 from agents.telemetry import (
+    _resolve_git_revision,
     collect_host_resources,
     load_telemetry,
     read_coverage_summary,
@@ -917,18 +918,54 @@ def build_command_center_snapshot(
         ).get("new_coverage")
 
     tel_latest = telemetry.get("latest") or {}
-    repo_commit = ((eng_intel.get("repository_workspace") or {}).get("git") or {}).get("commit")
-    tel_commit = tel_latest.get("source_commit")
-    freshness = (
-        "stale_revision"
-        if (repo_commit and tel_commit and not str(repo_commit).startswith(str(tel_commit)))
-        else ("verified_current" if tel_latest.get("captured_at") else "unavailable")
+    current_git_head = _resolve_git_revision(ws)
+    repo_commit_raw = ((eng_intel.get("repository_workspace") or {}).get("git") or {}).get("commit")
+    repo_commit = str(repo_commit_raw)[:12] if repo_commit_raw else None
+    tel_commit = str(tel_latest.get("source_commit"))[:12] if tel_latest.get("source_commit") else None
+    local_sonar_commit_raw = sonar_loc.get("analyzed_commit")
+    local_sonar_commit = str(local_sonar_commit_raw)[:12] if local_sonar_commit_raw else None
+    cloud_sonar_commit_raw = sonar_cld.get("analyzed_commit")
+    cloud_sonar_commit = str(cloud_sonar_commit_raw)[:12] if cloud_sonar_commit_raw else None
+
+    def _matches_head(cand: str | None) -> bool:
+        if not current_git_head or not cand:
+            return False
+        a, b = str(current_git_head).lower(), str(cand).lower()
+        return a.startswith(b) or b.startswith(a)
+
+    if current_git_head and tel_commit:
+        freshness = "verified_current" if _matches_head(tel_commit) else "stale_revision"
+    elif repo_commit and tel_commit:
+        freshness = "verified_current" if (repo_commit.startswith(tel_commit) or tel_commit.startswith(repo_commit)) else "stale_revision"
+    else:
+        freshness = "unavailable"
+
+    repo_freshness = (
+        ("verified_current" if _matches_head(repo_commit) else "stale_revision")
+        if (current_git_head and repo_commit)
+        else ("recorded" if repo_commit else "unavailable")
+    )
+    local_sonar_freshness = (
+        ("verified_current" if _matches_head(local_sonar_commit) else "stale_revision")
+        if (current_git_head and local_sonar_commit)
+        else ("unknown_commit" if sonar_loc.get("available") else "unavailable")
+    )
+    cloud_sonar_freshness = (
+        ("verified_current" if _matches_head(cloud_sonar_commit) else "stale_revision")
+        if (current_git_head and cloud_sonar_commit)
+        else ("unknown_commit" if sonar_cld.get("available") else "unavailable")
     )
     telemetry_provenance = {
         "captured_at": telemetry.get("last_updated") or tel_latest.get("captured_at"),
         "session_id": tel_latest.get("session_id"),
+        "current_git_head": current_git_head,
         "source_commit": tel_commit,
-        "repo_commit": str(repo_commit)[:12] if repo_commit else None,
+        "repo_commit": repo_commit,
+        "repo_registry_freshness": repo_freshness,
+        "local_sonar_commit": local_sonar_commit,
+        "local_sonar_freshness": local_sonar_freshness,
+        "cloud_sonar_commit": cloud_sonar_commit,
+        "cloud_sonar_freshness": cloud_sonar_freshness,
         "test_scope": tel_latest.get("test_scope") or "agents,integrations,entry_scripts",
         "measurement_source": tel_latest.get("measurement_source") or "telemetry_store",
         "freshness_status": freshness,
@@ -1940,13 +1977,15 @@ def _build_security_and_quality_view(
         "configured": False,
         "status": "not_configured",
         "available": False,
+        "connection_status": "not_connected",
+        "project_url": "https://sonarqube.us/project/overview?id=dasariravi145_nightops-ai",
         "quality_gate": {"status": "not_configured", "source_mode": "cloud", "conditions": []},
         "issues": {"total": 0, "items": [], "mqr_counts": {}, "legacy_counts": {}},
         "measures": {},
         "new_measures": {},
         "note": (
-            "Official SonarQube Cloud is not configured yet (requires public repo, "
-            "SONAR_HOST_URL=https://sonarqube.us or https://sonarcloud.io, and SONAR_ORGANIZATION)."
+            "Local Cloud polling not configured in this offline environment. "
+            "Official SonarQube Cloud results may still exist at the linked project overview."
         ),
     }
 
@@ -2033,7 +2072,11 @@ def _build_recovery_lifecycle_steps(current_run: dict[str, Any] | None) -> list[
     )
     if not isinstance(current_run, dict):
         return [
-            {"key": key, "label": label, "status": "completed" if key == "ready" else "pending"}
+            {
+                "key": key,
+                "label": label,
+                "status": "ready" if key == "ready" else "pending",
+            }
             for key, label in labels
         ]
     state = str(current_run.get("lifecycle_state") or "ready")
@@ -2061,6 +2104,21 @@ def _build_recovery_lifecycle_steps(current_run: dict[str, Any] | None) -> list[
         }
         for idx, (key, label) in enumerate(labels)
     ]
+
+
+def _build_recovery_step_timestamps(current_run: dict[str, Any] | None) -> dict[str, str]:
+    if not isinstance(current_run, dict):
+        return {}
+    mapping = {
+        "ready": current_run.get("worker_startup_at"),
+        "running": current_run.get("worker_startup_at"),
+        "checkpoint_saved": current_run.get("checkpoint_saved_at"),
+        "interrupted": current_run.get("interrupted_at"),
+        "restarting": current_run.get("restarted_at"),
+        "resuming": current_run.get("resumed_at"),
+        "verified": current_run.get("recovery_completed_at"),
+    }
+    return {k: str(v) for k, v in mapping.items() if isinstance(v, str) and v}
 
 
 def _build_recovery_center_view(
@@ -2125,6 +2183,13 @@ def _build_recovery_center_view(
     historical_resumes = [
         ev for ev in recovery_events if ev.get("event") == "workflow_resumed"
     ]
+    active_states = {"ready", "running", "checkpoint_saved", "interrupted", "restarting", "resuming"}
+    is_active_demo = bool(
+        isinstance(current_recovery, dict)
+        and str(current_recovery.get("lifecycle_state") or "") in active_states
+    )
+    active_recovery_demo = current_recovery if is_active_demo else None
+    historical_verified = verified_run
 
     return {
         "latest_checkpoint": checkpoints["latest"],
@@ -2146,10 +2211,15 @@ def _build_recovery_center_view(
         ),
         "recovery_timeline": recovery_events[-50:],
         "lifecycle_steps": _build_recovery_lifecycle_steps(current_recovery),
+        "lifecycle_step_timestamps": _build_recovery_step_timestamps(current_recovery),
+        "is_active_demo": is_active_demo,
+        "active_recovery_demonstration": active_recovery_demo,
         "current_recovery_demonstration": current_recovery,
+        "historical_verified_recovery": historical_verified,
         "verified_recovery_record": verified_run,
         "recovery_runs": rt_runs[-10:],
         "historical_recovery_evidence": historical_resumes[-10:],
+        "historical_scheduler_resume_count": len(historical_resumes),
         "telemetry_corrupt": bool(rt.get("corrupt")),
         "telemetry_error": rt.get("error"),
         "verification_tiers": {
@@ -2160,7 +2230,8 @@ def _build_recovery_center_view(
         "safety_note": (
             "Browser controls are read-only. Verified native Omega recovery requires complete "
             "isolated start, interruption, PID termination confirmation, resume, checkpoint progression, "
-            "and duplicate-stage prevention evidence (generic workflow_resumed events alone do not qualify)."
+            "and duplicate-stage prevention evidence (0 historical scheduler resumes does not erase "
+            "separately verified isolated native Omega recovery evidence)."
         ),
     }
 
@@ -2526,7 +2597,12 @@ def build_morning_report_document(
                 "sonar_cloud": current_cloud,
                 "is_historical": False,
             },
-            "sonar_cloud_status": {"status": "not_configured", "is_historical": True},
+            "sonar_cloud_status": {
+                "status": "unavailable",
+                "is_historical": True,
+                "project_url": (current_cloud or {}).get("project_url"),
+                "note": "Historical session predated live Cloud telemetry capture.",
+            },
             "security_findings": sec["reviewer_findings"],
             "devops_findings": (sec.get("custom_security_checks") or {}).get("items", []),
             "failed_validations": failed_ids,

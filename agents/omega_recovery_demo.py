@@ -16,6 +16,7 @@ from agents import audit
 from agents.platform_compat import resolve_node_executable
 from agents.pull_the_plug_demo import _safe_demo_child, _validate_demo_workspace, _validate_task_id
 from agents.recovery_telemetry import record_recovery_telemetry
+from agents.safety import _is_link_or_reparse
 from agents.workflow_state import compute_integrity_sha256, verify_omega_checkpoint_file
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -196,12 +197,36 @@ def _read_probe_actions(ws: Path) -> tuple[dict[str, int], list[int]]:
     return counts, ppids
 
 
+def _resolve_trusted_publish_workspace(
+    publish_workspace: Path | None,
+    *,
+    owned_record: dict[str, Any] | None = None,
+) -> Path | None:
+    """Never derive a publish destination from untrusted owned-worker.json file content."""
+    if publish_workspace is None:
+        return None
+    raw = str(publish_workspace)
+    if not raw or "\x00" in raw or ".." in Path(raw).parts:
+        raise PermissionError("Unsafe publish workspace path.")
+    if _is_link_or_reparse(publish_workspace):
+        raise PermissionError("Symlinked or junction publish workspace is not allowed.")
+    resolved = Path(os.path.realpath(publish_workspace))
+    if not resolved.is_dir() or resolved.parent == resolved:
+        raise PermissionError("Publish workspace must be an existing non-root directory.")
+    if owned_record is not None:
+        recorded = owned_record.get("publish_workspace")
+        if recorded is not None and str(recorded) != str(resolved):
+            raise PermissionError("owned-worker.json publish_workspace binding mismatch.")
+    return resolved
+
+
 def _publish_telemetry_if_requested(
     publish_workspace: Path | None,
     record: dict[str, Any],
 ) -> None:
-    if publish_workspace is not None:
-        record_recovery_telemetry(publish_workspace, record)
+    trusted_pub = _resolve_trusted_publish_workspace(publish_workspace)
+    if trusted_pub is not None:
+        record_recovery_telemetry(trusted_pub, record)
 
 
 def _base_telemetry_record(
@@ -408,9 +433,7 @@ def interrupt_native_omega_recovery_phase(
     owned["integrity_sha256"] = compute_integrity_sha256(owned)
     owned_file.write_text(json.dumps(owned, indent=2, sort_keys=True), encoding="utf-8")
 
-    pub_ws = publish_workspace or (
-        Path(owned["publish_workspace"]) if owned.get("publish_workspace") else None
-    )
+    pub_ws = _resolve_trusted_publish_workspace(publish_workspace, owned_record=owned)
     _publish_telemetry_if_requested(
         pub_ws,
         {
@@ -453,8 +476,8 @@ def resume_native_omega_recovery_phase(
         raise RuntimeError("Cannot resume before worker termination is confirmed.")
 
     safe_tid = _validate_task_id(str(owned["task_id"]))
-    root = Path(str(owned.get("repo_root") or REPO_ROOT)).resolve()
-    node_executable = str(owned.get("node_executable") or "node")
+    root = REPO_ROOT.resolve()
+    node_executable = _resolve_node_arg("node")
     entrypoint = root / "omega_runtime" / "nightops_workflow.mjs"
     shim = _safe_demo_child(ws, "logs", "_probe_shim.cmd" if os.name == "nt" else "_probe_shim.sh")
     cp_file = _safe_demo_child(ws, "logs", "omega-checkpoints", f"{safe_tid}.checkpoint.json")
@@ -462,9 +485,7 @@ def resume_native_omega_recovery_phase(
     delay_cfg = _safe_demo_child(ws, "logs", "omega_delay_stage.txt")
     delay_cfg.unlink(missing_ok=True)
 
-    pub_ws = publish_workspace or (
-        Path(owned["publish_workspace"]) if owned.get("publish_workspace") else None
-    )
+    pub_ws = _resolve_trusted_publish_workspace(publish_workspace, owned_record=owned)
     restarted_at = _utc_now_iso()
     resume_mono_start = time.monotonic()
     base_snapshot = {
